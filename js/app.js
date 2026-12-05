@@ -1,0 +1,613 @@
+/* Liens FC ポータル 画面ロジック */
+(function () {
+  "use strict";
+
+  const CFG = window.LIENS_CONFIG;
+  const MODE = CFG.mode === "sheets" && CFG.endpoint ? "sheets" : "local";
+  const Calc = window.LiensCalc;
+  let DATA = null;
+  const app = document.getElementById("app");
+
+  // ---------- 共通ユーティリティ ----------
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const gil = (n) => (n == null ? "—" : Math.round(n).toLocaleString("ja-JP") + " gil");
+  const num = (n) => (n == null ? "—" : Number(n).toLocaleString("ja-JP"));
+  const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+  const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+  const fmtDate = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+
+  function toast(msg) {
+    const t = document.getElementById("toast");
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, 2600);
+  }
+
+  let priceMap = new Map();
+  let recipes = {};
+  const hasRecipe = (n) => !!recipes[n];
+  function setData(d) {
+    DATA = d;
+    priceMap = new Map(d.prices.items.map((p) => [p.name, p]));
+    recipes = d.recipes;
+  }
+
+  // ---------- スプレッドシート(Apps Script)との通信 ----------
+  class ApiError extends Error { constructor(code) { super(code); this.code = code; } }
+  const Auth = {
+    get member() { return localStorage.getItem("liens.memberKey") || ""; },
+    set member(v) { v ? localStorage.setItem("liens.memberKey", v) : localStorage.removeItem("liens.memberKey"); },
+    get crafter() { return sessionStorage.getItem("liens.crafterKey") || ""; },
+    set crafter(v) { v ? sessionStorage.setItem("liens.crafterKey", v) : sessionStorage.removeItem("liens.crafterKey"); },
+  };
+  async function api(action, extra) {
+    let res;
+    try {
+      // text/plain で送ると、Apps Script でも事前確認(CORS preflight)なしで通る
+      res = await fetch(CFG.endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(Object.assign({ action, key: Auth.member }, extra || {})),
+      });
+    } catch (e) { throw new ApiError("network"); }
+    let j;
+    try { j = await res.json(); } catch (e) { throw new ApiError("bad-response"); }
+    if (!j.ok) throw new ApiError(j.error || "error");
+    return j;
+  }
+  function errorText(e) {
+    const code = e && e.code;
+    if (code === "network") return "通信できませんでした。電波の状態を確認して、もう一度お試しください。";
+    if (code === "crafter-auth") return "製作者パスワードが違います。";
+    if (code === "auth") return "合言葉が違います。";
+    return "エラーが起きました: " + (e && e.message || e);
+  }
+
+  // ---------- 注文の保存先 ----------
+  const LocalStore = {
+    key: "liens.orders.v1",
+    async list() { return load(this.key, []); },
+    async add(order) {
+      const all = load(this.key, []);
+      order = Object.assign({}, order, { id: "L" + Date.now().toString(36).toUpperCase() });
+      all.unshift(order); save(this.key, all); return order;
+    },
+    async update(id, patch) {
+      const all = load(this.key, []);
+      const o = all.find((x) => x.id === id);
+      if (o) { Object.assign(o, patch, { updatedAt: new Date().toISOString() }); save(this.key, all); }
+      return o;
+    },
+    async checkCrafter() { return true; },
+  };
+  const SheetsStore = {
+    async list() { return (await api("orders")).orders; },
+    async add(order) { return (await api("order", { order })).order; },
+    async update(id, patch) { return (await api("update", { id, patch, crafterKey: Auth.crafter })).order; },
+    async checkCrafter(pw) { try { await api("checkCrafter", { crafterKey: pw }); return true; } catch (e) { if (e.code === "crafter-auth") return false; throw e; } },
+  };
+  const Store = MODE === "sheets" ? SheetsStore : LocalStore;
+
+  // ---------- カート（選んだ品目・持ち込み数） ----------
+  const cart = {
+    items: load("liens.cart.v1", {}),     // { 品目名: 個数 }
+    brought: load("liens.brought.v1", {}), // { 素材名: 持ち込み数 }
+    set(name, qty) {
+      qty = Math.max(0, Math.min(999, Math.floor(Number(qty) || 0)));
+      if (qty > 0) this.items[name] = qty; else delete this.items[name];
+      save("liens.cart.v1", this.items);
+    },
+    add(name, d) { this.set(name, (this.items[name] || 0) + d); },
+    setBrought(name, qty) {
+      qty = Math.max(0, Math.floor(Number(qty) || 0));
+      if (qty > 0) this.brought[name] = qty; else delete this.brought[name];
+      save("liens.brought.v1", this.brought);
+    },
+    clear() { this.items = {}; this.brought = {}; save("liens.cart.v1", {}); save("liens.brought.v1", {}); },
+    list() { return Object.entries(this.items).map(([name, qty]) => ({ name, qty })); },
+  };
+
+  function compute(items, brought) {
+    const ex = Calc.expand(items, recipes);
+    const pr = Calc.price(ex.leaves, priceMap, brought);
+    return { ...ex, ...pr };
+  }
+
+  // =====================================================================
+  // 発注ページ
+  // =====================================================================
+  const TABS = [
+    { id: "combat", label: "戦闘職" },
+    { id: "crafter", label: "クラフター" },
+    { id: "gatherer", label: "ギャザラー" },
+    { id: "consumable", label: "食事・薬" },
+  ];
+  let currentTab = load("liens.tab.v1", "combat");
+  const currentGroup = load("liens.group.v1", {}); // タブごとに表示中のロール
+
+  function qtyControl(name) {
+    const q = cart.items[name] || 0;
+    if (!hasRecipe(name)) {
+      return `<div class="item is-disabled" title="${esc(name)}">
+        <span class="item-name">${esc(name)}</span>
+        <span class="badge badge-muted">レシピ未登録</span></div>`;
+    }
+    return `<div class="item${q ? " is-selected" : ""}" title="${esc(name)}">
+      <span class="item-name">${esc(name)}</span>
+      <span class="stepper">
+        <button type="button" class="step" data-step="-1" data-name="${esc(name)}" aria-label="${esc(name)}を1つ減らす">−</button>
+        <input type="number" min="0" max="999" inputmode="numeric" value="${q}" data-qty="${esc(name)}" aria-label="${esc(name)}の個数">
+        <button type="button" class="step" data-step="1" data-name="${esc(name)}" aria-label="${esc(name)}を1つ増やす">＋</button>
+      </span></div>`;
+  }
+
+  function itemList(title, names) {
+    if (!names.length) return "";
+    return `<div class="item-block">${title ? `<div class="item-block-head"><h4>${esc(title)}</h4></div>` : ""}
+      <div class="items">${names.map(qtyControl).join("")}</div></div>`;
+  }
+
+  // 一式: 防具＋アクセサリを1つずつ。リングは左右2つ必要なので2個
+  const setQty = (name) => (/リング$/.test(name) && !/イヤリング$/.test(name) ? 2 : 1);
+
+  function renderPicker() {
+    let body = "";
+    if (currentTab === "consumable") {
+      const yieldNote = (n) => (recipes[n] && recipes[n].yield > 1 ? `（1回の製作で${recipes[n].yield}個）` : "");
+      const f = DATA.catalog.foods, m = DATA.catalog.meds;
+      body = `<div class="group-card"><h3>食事 <small>${esc(yieldNote(f[0]))}</small></h3>${itemList("", f)}</div>
+              <div class="group-card"><h3>薬 <small>${esc(yieldNote(m[0]))}</small></h3>${itemList("", m)}</div>
+              <p class="hint">個数は「欲しい個数」で入力してください。製作回数は自動で切り上げて計算します。</p>`;
+    } else {
+      const groups = DATA.catalog.groups.filter((g) => g.kind === currentTab);
+      const idx = Math.min(currentGroup[currentTab] || 0, groups.length - 1);
+      const groupNames = (g) => [...g.armor, ...g.accessories, ...g.jobs.flatMap((j) => j.items)];
+      const chips = groups.length > 1 ? `<div class="chips role-chips">${groups.map((g, i) => {
+        const n = groupNames(g).reduce((s, name) => s + (cart.items[name] ? 1 : 0), 0);
+        return `<button type="button" class="chip${i === idx ? " is-active" : ""}" data-group="${i}">${esc(g.name)}${n ? ` <span class="chip-count">${n}</span>` : ""}</button>`;
+      }).join("")}</div>` : "";
+      body = chips + [groups[idx]].map((g) => {
+        const accNames = g.accessories;
+        const acc = itemList(g.accessoryNote ? `アクセサリ（${g.accessoryNote}）` : "アクセサリ", accNames);
+        const label = currentTab === "combat" ? "武器" : "道具";
+        const jobs = g.jobs.length ? `<div class="item-block"><div class="item-block-head"><h4>${label}</h4></div>
+          <div class="jobs">${g.jobs.map((j) => `<div class="job"><span class="job-name">${esc(j.job)}</span>
+            <div class="items">${j.items.map(qtyControl).join("")}</div></div>`).join("")}</div></div>` : "";
+        const set = [...g.armor, ...accNames].filter(hasRecipe).map((name) => ({ name, qty: setQty(name) }));
+        const setBtn = set.length ? `<button type="button" class="btn small btn-set" data-addset="${esc(JSON.stringify(set))}"
+            title="${esc(set.map((s) => `${s.name} ×${s.qty}`).join("\n"))}">防具＋アクセサリ 一式 +1</button>` : "";
+        return `<div class="group-card"><div class="group-head"><h3>${esc(g.name)}</h3>${setBtn}</div>
+          ${setBtn ? '<p class="hint set-hint">一式ボタンは防具5部位とアクセサリを1つずつ追加します（リングは2個）。</p>' : ""}
+          ${itemList("防具", g.armor)}${acc}${jobs}</div>`;
+      }).join("");
+    }
+    return `<div class="tabs" role="tablist">${TABS.map((t) =>
+      `<button type="button" role="tab" class="tab${t.id === currentTab ? " is-active" : ""}" aria-selected="${t.id === currentTab}" data-tab="${t.id}">${t.label}</button>`).join("")}</div>
+      <div class="picker-body">${body}</div>`;
+  }
+
+  function renderSummary(r) {
+    const items = cart.list();
+    if (!items.length) {
+      return `<div class="summary-empty"><p>左の一覧から欲しいものを選んでください。</p>
+        <p class="hint">必要な素材と金額が自動で計算されます。</p></div>`;
+    }
+    const warn = [];
+    if (r.unpriced) warn.push(`価格が未設定の素材が ${r.unpriced} 種類あります（金額に含まれていません）`);
+    if (r.cycles.length) warn.push(`レシピがループしています: ${r.cycles.join("、")}`);
+    return `<ul class="cart-list">${items.map((it) => `<li><span>${esc(it.name)}</span>
+        <span class="cart-qty">×${it.qty}<button type="button" class="x" data-remove="${esc(it.name)}" aria-label="${esc(it.name)}を外す">×</button></span></li>`).join("")}</ul>
+      <button type="button" class="btn small btn-reset" data-clear>↺ 選択をリセット</button>
+      <dl class="totals">
+        <div><dt>素材費</dt><dd>${gil(r.gross)}</dd></div>
+        <div><dt>持ち込み差引</dt><dd class="minus">${r.deduction ? "−" + gil(r.deduction) : "0 gil"}</dd></div>
+        <div><dt>製作手数料</dt><dd class="muted">製作者が受付時に設定</dd></div>
+        <div class="grand"><dt>現時点の合計</dt><dd>${gil(r.materialCost)}</dd></div>
+      </dl>
+      ${warn.map((w) => `<p class="warn">${esc(w)}</p>`).join("")}
+      <a class="btn btn-primary block" href="#order-form">発注へ進む</a>`;
+  }
+
+  function renderMaterials(r) {
+    if (!r.rows.length) return "";
+    const rows = r.rows.map((m) => {
+      const stock = m.buy === 0
+        ? `<span class="badge badge-ok">持ち込みで足りる</span>`
+        : m.inStock
+          ? `<span class="badge badge-ok">在庫あり</span><span class="sub">在庫 ${num(m.stock)}</span>`
+          : `<span class="badge badge-ng">あと ${num(m.shortage)} 必要</span><span class="sub">在庫 ${num(m.stock)}</span>`;
+      return `<tr>
+        <td class="mat-name" title="${esc(m.note)}">${esc(m.name)}</td>
+        <td class="src">${esc(m.source)}</td>
+        <td class="n">${num(m.need)}</td>
+        <td class="n"><input type="number" min="0" max="${m.need}" inputmode="numeric" class="bring" value="${m.bring || ""}" placeholder="0" data-bring="${esc(m.name)}" aria-label="${esc(m.name)}の持ち込み数"></td>
+        <td class="n strong">${num(m.buy)}</td>
+        <td class="n col-unit">${m.unit == null ? '<span class="warn-inline">未設定</span>' : num(m.unit)}</td>
+        <td class="n col-sub">${m.subtotal == null ? "—" : num(m.subtotal)}</td>
+        <td class="stock">${stock}</td></tr>`;
+    }).join("");
+    const crafts = r.crafts.map((c) => `<tr><td>${esc(c.name)}${c.isOrdered ? ' <span class="badge badge-muted">完成品</span>' : ""}</td>
+      <td class="n">${num(c.need)}</td><td class="n">${num(c.crafts)} 回${c.yield > 1 ? `（×${c.yield}）` : ""}</td>
+      <td class="n">${c.made - c.need ? num(c.made - c.need) : ""}</td></tr>`).join("");
+    return `<section class="panel">
+      <h2>必要な素材</h2>
+      <p class="hint">手持ちの素材を渡す場合は「持ち込み」に数を入れてください。その分が素材費から差し引かれます。</p>
+      <div class="table-wrap"><table class="mat-table">
+        <thead><tr><th>素材</th><th class="src">入手手段</th><th class="n">必要数</th><th class="n">持ち込み</th><th class="n">購入数</th><th class="n col-unit">単価</th><th class="n col-sub">小計</th><th>FC在庫</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+      <details class="crafts"><summary>製作工程（中間素材の製作回数）を見る</summary>
+        <div class="table-wrap"><table><thead><tr><th>製作物</th><th class="n">必要数</th><th class="n">製作回数</th><th class="n">余り</th></tr></thead>
+        <tbody>${crafts}</tbody></table></div></details>
+    </section>`;
+  }
+
+  function renderOrderForm() {
+    if (!cart.list().length) return "";
+    const lastName = load("liens.requester.v1", "");
+    return `<section class="panel" id="order-form">
+      <h2>発注する</h2>
+      <form id="orderForm" class="form">
+        <label><span>キャラクター名 <span class="req">必須</span></span>
+          <input name="requester" required maxlength="40" value="${esc(lastName)}" placeholder="例: Rita Weisenborn"></label>
+        <label>メモ（希望の受け取り方法・期限など）
+          <textarea name="note" rows="3" maxlength="500" placeholder="例: 週末までに欲しいです / ハウスのポストで受け取りたい"></textarea></label>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">この内容で発注する</button>
+          <button type="button" class="btn" data-copy>内容をコピー（Discord用）</button>
+        </div>
+      </form></section>`;
+  }
+
+  function renderOrder() {
+    const r = compute(cart.list(), cart.brought);
+    app.innerHTML = `<div class="page-head"><h1>製作依頼の発注</h1>
+        <p>欲しい装備・食事・薬を選ぶと、必要な素材と金額を自動で計算します。</p></div>
+      <div class="order-grid">
+        <section class="picker panel">${renderPicker()}</section>
+        <aside class="summary panel"><h2>選んだもの</h2><div id="summary">${renderSummary(r)}</div></aside>
+      </div>
+      <div id="materials">${renderMaterials(r)}</div>
+      ${renderOrderForm()}`;
+  }
+
+  // 個数変更のたびに全体を描き直すと入力中のフォーカスが外れるため、集計部分だけを更新する
+  function refreshOrderParts(opts) {
+    const r = compute(cart.list(), cart.brought);
+    document.getElementById("summary").innerHTML = renderSummary(r);
+    if (!opts || !opts.keepMaterials) document.getElementById("materials").innerHTML = renderMaterials(r);
+    else {
+      // 持ち込み入力中: 表の数字だけ差し替える
+      const tmp = document.createElement("div");
+      tmp.innerHTML = renderMaterials(r);
+      const fresh = tmp.querySelectorAll(".mat-table tbody tr");
+      document.querySelectorAll("#materials .mat-table tbody tr").forEach((tr, i) => {
+        if (!fresh[i]) return;
+        [4, 6, 7].forEach((ci) => { tr.children[ci].innerHTML = fresh[i].children[ci].innerHTML; });
+      });
+      const crafts = document.querySelector("#materials details.crafts");
+      const freshCrafts = tmp.querySelector("details.crafts tbody");
+      if (crafts && freshCrafts) crafts.querySelector("tbody").innerHTML = freshCrafts.innerHTML;
+    }
+    const chips = document.querySelector(".role-chips");
+    if (chips) {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = renderPicker();
+      const fresh = tmp.querySelector(".role-chips");
+      if (fresh) chips.innerHTML = fresh.innerHTML;
+    }
+    const hasItems = cart.list().length > 0;
+    const form = document.getElementById("order-form");
+    if (hasItems && !form) app.insertAdjacentHTML("beforeend", renderOrderForm());
+    if (!hasItems && form) form.remove();
+  }
+
+  function syncItemRow(name) {
+    document.querySelectorAll(`[data-qty="${CSS.escape(name)}"]`).forEach((inp) => {
+      inp.value = cart.items[name] || 0;
+      inp.closest(".item").classList.toggle("is-selected", !!cart.items[name]);
+    });
+  }
+
+  function orderText(o) {
+    const lines = [`【製作依頼】${o.requester}`];
+    o.items.forEach((it) => lines.push(`・${it.name} ×${it.qty}`));
+    lines.push(`素材費: ${gil(o.materialCost)}${o.deduction ? `（持ち込み差引 −${gil(o.deduction)}）` : ""}`);
+    if (o.note) lines.push(`メモ: ${o.note}`);
+    return lines.join("\n");
+  }
+
+  function buildOrder(form) {
+    const items = cart.list();
+    const r = compute(items, cart.brought);
+    const brought = {};
+    r.rows.forEach((m) => { if (m.bring) brought[m.name] = m.bring; });
+    return {
+      createdAt: new Date().toISOString(),
+      requester: form.requester.value.trim(),
+      note: form.note.value.trim(),
+      items, brought,
+      gross: r.gross, deduction: r.deduction, materialCost: r.materialCost,
+      fee: null, crafter: "", status: CFG.statuses[0],
+    };
+  }
+
+  app.addEventListener("click", (e) => {
+    const t = e.target.closest("button, a");
+    if (!t) return;
+    if (t.dataset.tab) { currentTab = t.dataset.tab; save("liens.tab.v1", currentTab); document.querySelector(".picker").innerHTML = renderPicker(); return; }
+    if (t.dataset.group) { currentGroup[currentTab] = Number(t.dataset.group); save("liens.group.v1", currentGroup); document.querySelector(".picker").innerHTML = renderPicker(); return; }
+    if (t.dataset.step) { const n = t.dataset.name; cart.add(n, Number(t.dataset.step)); syncItemRow(n); refreshOrderParts(); return; }
+    if (t.dataset.addset) {
+      const set = JSON.parse(t.dataset.addset);
+      set.forEach((s) => { cart.add(s.name, s.qty); syncItemRow(s.name); });
+      refreshOrderParts();
+      toast(`${set.length} 品目を追加しました`);
+      return;
+    }
+    if (t.dataset.remove) { const n = t.dataset.remove; cart.set(n, 0); syncItemRow(n); refreshOrderParts(); return; }
+    if (t.hasAttribute("data-clear")) { if (confirm("選んだものと持ち込み数をすべてリセットしますか？")) { cart.clear(); renderOrder(); } return; }
+    if (t.hasAttribute("data-copy")) {
+      const form = document.getElementById("orderForm");
+      const o = buildOrder(form); if (!o.requester) o.requester = "（名前未入力）";
+      navigator.clipboard.writeText(orderText(o)).then(() => toast("コピーしました"), () => toast("コピーできませんでした"));
+      return;
+    }
+    if (t.getAttribute("href") === "#order-form") { e.preventDefault(); document.getElementById("order-form").scrollIntoView({ behavior: "smooth" }); return; }
+  });
+
+  app.addEventListener("input", (e) => {
+    const t = e.target;
+    if (t.dataset.qty != null) { cart.set(t.dataset.qty, t.value); t.closest(".item").classList.toggle("is-selected", !!cart.items[t.dataset.qty]); refreshOrderParts(); }
+    else if (t.dataset.bring != null) { cart.setBrought(t.dataset.bring, t.value); refreshOrderParts({ keepMaterials: true }); }
+    else if (t.dataset.sell != null) { updateSellTotal(); }
+  });
+  app.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.dataset.qty != null) syncItemRow(t.dataset.qty);
+  });
+
+  app.addEventListener("submit", async (e) => {
+    if (e.target.id !== "orderForm") return;
+    e.preventDefault();
+    const o = buildOrder(e.target);
+    if (!o.requester) { toast("キャラクター名を入力してください"); return; }
+    if (!o.items.length) { toast("品目が選ばれていません"); return; }
+    if (!confirm(`${o.items.length} 品目、素材費 ${gil(o.materialCost)} で発注します。よろしいですか？`)) return;
+    save("liens.requester.v1", o.requester);
+    const btn = e.target.querySelector('button[type="submit"]');
+    btn.disabled = true; btn.textContent = "送信中…";
+    try {
+      const saved = await Store.add(o);
+      cart.clear();
+      toast(`発注しました（注文番号 ${saved.id}）`);
+      location.hash = "#status";
+    } catch (err) {
+      btn.disabled = false; btn.textContent = "この内容で発注する";
+      if (err.code === "auth") { showGate("合言葉が変わったようです。もう一度入力してください。"); return; }
+      alert("発注できませんでした。\n" + errorText(err));
+    }
+  });
+
+  // =====================================================================
+  // 注文状況ページ
+  // =====================================================================
+  let statusFilter = "進行中";
+  let crafterMode = false;
+
+  function statusClass(s) { return "st-" + Math.max(0, CFG.statuses.indexOf(s)); }
+
+  function orderCard(o) {
+    const total = o.materialCost + (Number(o.fee) || 0);
+    const edit = crafterMode ? `<div class="crafter-edit" data-id="${esc(o.id)}">
+        <label>製作者<input name="crafter" value="${esc(o.crafter)}" maxlength="40"></label>
+        <label>手数料 (gil)<input name="fee" type="number" min="0" value="${o.fee == null ? "" : o.fee}"></label>
+        <label>状態<select name="status">${CFG.statuses.map((s) => `<option${s === o.status ? " selected" : ""}>${s}</option>`).join("")}</select></label>
+        <button type="button" class="btn btn-primary small" data-save="${esc(o.id)}">保存</button></div>` : "";
+    return `<article class="order-card">
+      <header><span class="status ${statusClass(o.status)}">${esc(o.status)}</span>
+        <strong class="who">${esc(o.requester)}</strong>
+        <span class="meta">#${esc(o.id)} ・ ${fmtDate(o.createdAt)}</span></header>
+      <ul class="order-items">${o.items.map((it) => `<li>${esc(it.name)} <span>×${it.qty}</span></li>`).join("")}</ul>
+      ${o.note ? `<p class="order-note">${esc(o.note)}</p>` : ""}
+      <dl class="order-money">
+        <div><dt>素材費</dt><dd>${gil(o.materialCost)}${o.deduction ? `<small>（持ち込み −${num(o.deduction)}）</small>` : ""}</dd></div>
+        <div><dt>手数料</dt><dd>${o.fee == null ? '<span class="muted">未設定</span>' : gil(o.fee)}</dd></div>
+        <div class="grand"><dt>合計</dt><dd>${gil(total)}</dd></div>
+        <div><dt>製作者</dt><dd>${o.crafter ? esc(o.crafter) : '<span class="muted">未定</span>'}</dd></div>
+      </dl>${edit}</article>`;
+  }
+
+  let ordersCache = null;
+  async function renderStatus(force) {
+    if (force || !ordersCache) {
+      if (!ordersCache) app.innerHTML = `<div class="page-head"><h1>注文状況</h1></div><div class="panel empty">読み込み中…</div>`;
+      try { ordersCache = await Store.list(); }
+      catch (err) {
+        if (err.code === "auth") { showGate("合言葉が変わったようです。もう一度入力してください。"); return; }
+        app.innerHTML = `<div class="page-head"><h1>注文状況</h1></div><div class="panel empty">${esc(errorText(err))}<br><button type="button" class="btn small" data-reload>再読み込み</button></div>`;
+        return;
+      }
+      if (!location.hash.startsWith("#status")) return; // 読み込み中に別ページへ移動した
+    }
+    const all = ordersCache;
+    const q = (load("liens.statusQuery.v1", "") || "").trim();
+    const active = CFG.statuses.slice(0, 3);
+    const filters = ["進行中", ...CFG.statuses, "すべて"];
+    let list = all;
+    if (statusFilter === "進行中") list = list.filter((o) => active.includes(o.status));
+    else if (statusFilter !== "すべて") list = list.filter((o) => o.status === statusFilter);
+    if (q) list = list.filter((o) => (o.requester + " " + o.crafter + " " + o.items.map((i) => i.name).join(" ")).includes(q));
+    const count = (f) => f === "すべて" ? all.length : f === "進行中" ? all.filter((o) => active.includes(o.status)).length : all.filter((o) => o.status === f).length;
+    app.innerHTML = `<div class="page-head"><h1>注文状況</h1><p>受け付けた製作依頼の一覧です。</p></div>
+      <div class="toolbar">
+        <div class="chips">${filters.map((f) => `<button type="button" class="chip${f === statusFilter ? " is-active" : ""}" data-filter="${f}">${f} <span>${count(f)}</span></button>`).join("")}</div>
+        <input type="search" class="search" placeholder="名前・品目で検索" value="${esc(q)}" data-status-query>
+        <button type="button" class="btn small" data-reload title="最新の状態を読み込む">↻ 更新</button>
+        <label class="toggle"><input type="checkbox" data-crafter${crafterMode ? " checked" : ""}> 製作者として操作する</label>
+      </div>
+      ${list.length ? `<div class="order-cards">${list.map(orderCard).join("")}</div>`
+        : `<div class="panel empty">該当する注文はありません。<a href="#order">発注ページへ</a></div>`}`;
+  }
+
+  app.addEventListener("click", async (e) => {
+    const t = e.target.closest("button");
+    if (!t) return;
+    if (t.dataset.filter) { statusFilter = t.dataset.filter; renderStatus(); }
+    if (t.hasAttribute("data-reload")) { t.disabled = true; await renderStatus(true); toast("最新の状態にしました"); }
+    if (t.dataset.save) {
+      const box = t.closest(".crafter-edit");
+      const fee = box.querySelector("[name=fee]").value;
+      const patch = {
+        crafter: box.querySelector("[name=crafter]").value.trim(),
+        fee: fee === "" ? null : Math.max(0, Math.floor(Number(fee))),
+        status: box.querySelector("[name=status]").value,
+      };
+      t.disabled = true; t.textContent = "保存中…";
+      try {
+        await Store.update(t.dataset.save, patch);
+        const o = ordersCache && ordersCache.find((x) => x.id === t.dataset.save);
+        if (o) Object.assign(o, patch);
+        toast("保存しました");
+        renderStatus(MODE === "local");
+      } catch (err) {
+        t.disabled = false; t.textContent = "保存";
+        if (err.code === "crafter-auth") { Auth.crafter = ""; crafterMode = false; renderStatus(); }
+        alert("保存できませんでした。\n" + errorText(err));
+      }
+    }
+  });
+  app.addEventListener("change", async (e) => {
+    if (!e.target.matches("[data-crafter]")) return;
+    if (e.target.checked && MODE === "sheets" && !Auth.crafter) {
+      const pw = prompt("製作者パスワードを入力してください");
+      if (!pw) { e.target.checked = false; return; }
+      let ok = false;
+      try { ok = await Store.checkCrafter(pw.trim()); } catch (err) { alert(errorText(err)); e.target.checked = false; return; }
+      if (!ok) { alert("製作者パスワードが違います。"); e.target.checked = false; return; }
+      Auth.crafter = pw.trim();
+    }
+    crafterMode = e.target.checked;
+    renderStatus();
+  });
+  app.addEventListener("input", (e) => {
+    if (e.target.matches("[data-status-query]")) {
+      save("liens.statusQuery.v1", e.target.value);
+      clearTimeout(renderStatus._t);
+      renderStatus._t = setTimeout(async () => { const pos = e.target.selectionStart; await renderStatus(); const s = app.querySelector("[data-status-query]"); s.focus(); s.setSelectionRange(pos, pos); }, 250);
+    }
+  });
+
+  // =====================================================================
+  // 買取価格表ページ
+  // =====================================================================
+  function renderPrices() {
+    const groups = new Map();
+    DATA.prices.items.forEach((p) => { const k = p.source || "その他"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); });
+    app.innerHTML = `<div class="page-head"><h1>素材買取価格表</h1>
+        <p>FCが素材を買い取るときの価格です。発注の素材費もこの価格で計算しています。</p>
+        <p class="updated">最終更新: ${esc(DATA.prices.updated || "—")}${DATA.prices.updatedBy ? `（${esc(DATA.prices.updatedBy)}）` : ""}</p></div>
+      <div class="toolbar"><input type="search" class="search" placeholder="素材名で絞り込み" data-price-query></div>
+      <div class="sell-bar panel"><span>売りたい数を入れると買取総額を計算します</span><strong id="sellTotal">0 gil</strong></div>
+      ${[...groups].map(([src, items]) => `<section class="panel price-group"><h2>${esc(src)}</h2>
+        <div class="table-wrap"><table class="price-table"><thead><tr><th>素材</th><th class="n">買取価格</th><th class="n">FC在庫</th><th>入手方法</th><th class="n">売る数</th></tr></thead><tbody>
+        ${items.map((p) => `<tr data-name="${esc(p.name)}"><td class="mat-name">${esc(p.name)}</td><td class="n strong">${num(p.price)}</td>
+          <td class="n">${p.stock == null ? "—" : num(p.stock)}</td><td class="note">${esc(p.note || "").replace(/\n/g, "<br>")}</td>
+          <td class="n"><input type="number" min="0" inputmode="numeric" class="bring" placeholder="0" data-sell="${esc(p.name)}" aria-label="${esc(p.name)}を売る数"></td></tr>`).join("")}
+        </tbody></table></div></section>`).join("")}`;
+  }
+  function updateSellTotal() {
+    let sum = 0;
+    app.querySelectorAll("[data-sell]").forEach((i) => { const p = priceMap.get(i.dataset.sell); sum += (Math.max(0, Number(i.value) || 0)) * ((p && p.price) || 0); });
+    const el = document.getElementById("sellTotal"); if (el) el.textContent = gil(sum);
+  }
+  app.addEventListener("input", (e) => {
+    if (!e.target.matches("[data-price-query]")) return;
+    const q = e.target.value.trim();
+    app.querySelectorAll(".price-table tbody tr").forEach((tr) => { tr.hidden = q && !tr.dataset.name.includes(q); });
+    app.querySelectorAll(".price-group").forEach((g) => { g.hidden = ![...g.querySelectorAll("tbody tr")].some((tr) => !tr.hidden); });
+  });
+
+  // =====================================================================
+  // 初心者wikiページ（中身は今後追加）
+  // =====================================================================
+  function renderWiki() {
+    app.innerHTML = `<div class="page-head"><h1>初心者wiki</h1><p>FCの使い方や、ゲームの基本をまとめていく予定です。</p></div>
+      <div class="wiki-grid">
+        <article class="panel wiki-article"><h2>製作依頼の出し方</h2>
+          <ol>
+            <li>「発注」ページで、欲しい装備・食事・薬の個数を選びます。</li>
+            <li>必要な素材と素材費が自動で計算されます。手持ちの素材を渡すなら「持ち込み」に数を入れると、その分が差し引かれます。</li>
+            <li>キャラクター名を入れて「この内容で発注する」を押します。</li>
+            <li>製作者が受け付けると、「注文状況」に製作者と手数料が表示されます。</li>
+            <li>完成したら、素材費と手数料を製作者に支払って受け取ります。</li>
+          </ol></article>
+        <article class="panel wiki-article is-soon"><h2>準備中の記事</h2>
+          <ul><li>FCハウスの使い方</li><li>マテリア・禁断のはじめ方</li><li>ギャザクラを始めるには</li><li>よく使う用語集</li></ul></article>
+      </div>`;
+  }
+
+  // ---------- ルーティング ----------
+  const routes = { order: renderOrder, status: () => renderStatus(true), prices: renderPrices, wiki: renderWiki };
+  function route() {
+    if (!DATA) return;
+    const name = (location.hash.replace(/^#/, "") || "order").split("?")[0];
+    if (name === "order-form") return;
+    const fn = routes[name] || renderOrder;
+    document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("is-active", a.dataset.route === (routes[name] ? name : "order")));
+    fn();
+    window.scrollTo(0, 0);
+  }
+
+  // ---------- 合言葉の入力画面 ----------
+  function showGate(message) {
+    Auth.member = "";
+    DATA = null;
+    app.innerHTML = `<div class="gate panel">
+      <h1>Liens FC ポータル</h1>
+      <p>FCメンバー用のページです。FCで共有されている合言葉を入力してください。</p>
+      ${message ? `<p class="warn">${esc(message)}</p>` : ""}
+      <form id="gateForm" class="form">
+        <label>合言葉<input name="key" autocomplete="current-password" required autofocus></label>
+        <button type="submit" class="btn btn-primary">入る</button>
+      </form></div>`;
+  }
+  app.addEventListener("submit", async (e) => {
+    if (e.target.id !== "gateForm") return;
+    e.preventDefault();
+    const btn = e.target.querySelector("button");
+    btn.disabled = true; btn.textContent = "確認中…";
+    Auth.member = e.target.key.value.trim();
+    await boot();
+  });
+
+  // ---------- 起動 ----------
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = src; s.onload = resolve; s.onerror = () => reject(new Error(src + " を読み込めませんでした"));
+      document.head.appendChild(s);
+    });
+  }
+  async function boot() {
+    try {
+      if (MODE === "local") {
+        if (!window.LIENS_DATA) await loadScript("data/data.js");
+        setData(window.LIENS_DATA);
+      } else {
+        if (!Auth.member) { showGate(); return; }
+        app.innerHTML = `<div class="panel empty">データを読み込み中…</div>`;
+        setData((await api("data")).data);
+      }
+    } catch (err) {
+      if (err.code === "auth") { showGate(Auth.member ? "合言葉が違います。" : ""); return; }
+      app.innerHTML = `<div class="panel empty">${esc(errorText(err))}<br><button type="button" class="btn small" onclick="location.reload()">再読み込み</button></div>`;
+      return;
+    }
+    document.getElementById("data-info").textContent =
+      `データ: レシピ ${Object.keys(recipes).length} 件 ／ 買取価格 ${DATA.prices.items.length} 件（価格更新 ${DATA.prices.updated || "—"}）`;
+    route();
+  }
+
+  document.getElementById("proto-banner").hidden = MODE !== "local";
+  window.addEventListener("hashchange", route);
+  boot();
+})();
