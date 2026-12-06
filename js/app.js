@@ -106,9 +106,19 @@
     list() { return Object.entries(this.items).map(([name, qty]) => ({ name, qty })); },
   };
 
+  // 入手手段の並び順（config の sourceOrder。上ほど入手が大変）
+  function sourceRank(src) {
+    const order = CFG.sourceOrder || [];
+    const i = order.findIndex((k) => String(src || "").startsWith(k));
+    return i < 0 ? order.length : i;
+  }
+  const bySource = (a, b) => sourceRank(a.source) - sourceRank(b.source)
+    || (a.source || "").localeCompare(b.source || "", "ja") || a.name.localeCompare(b.name, "ja");
+
   function compute(items, brought) {
     const ex = Calc.expand(items, recipes);
     const pr = Calc.price(ex.leaves, priceMap, brought);
+    pr.rows.sort(bySource);
     return { ...ex, ...pr };
   }
 
@@ -122,7 +132,39 @@
     { id: "consumable", label: "食事・薬" },
   ];
   let currentTab = load("liens.tab.v1", "combat");
-  const currentGroup = load("liens.group.v1", {}); // タブごとに表示中のロール
+  const currentGroup = load("liens.role.v2", {}); // タブごとに表示中のロール番号
+
+  const jobIcon = (name, cls) => {
+    const f = CFG.jobIcons && CFG.jobIcons[name];
+    return f ? `<img class="${cls || "job-icon"}" src="img/jobs/${f}.png" alt="" width="24" height="24" loading="lazy">` : "";
+  };
+
+  // 「近接（モンク、侍）」→ ロール「近接」。同じロールの装備系統をまとめて1ページにする
+  const roleOf = (g) => g.name.split("（")[0].trim();
+  function rolesFor(kind) {
+    const roles = [];
+    DATA.catalog.groups.forEach((g, gi) => {
+      if (g.kind !== kind) return;
+      const name = roleOf(g);
+      let r = roles.find((x) => x.name === name);
+      if (!r) { r = { name, sets: [] }; roles.push(r); }
+      r.sets.push(gi);
+    });
+    return roles;
+  }
+
+  // ジョブボタン: そのジョブの防具＋アクセサリ＋武器(道具)を追加。リングは2個。
+  // 防具・アクセを複数頼むことはないので、追加済みなら武器(道具)だけ追加する。
+  // 防具とアクセサリは別々に判定する（竜騎士→モンクのように、アクセだけ共通で防具は別の場合があるため）
+  function jobAdds(g, job) {
+    const added = (names) => names.some((n) => cart.items[n] > 0);
+    const armorAdded = added(g.armor), accAdded = added(g.accessories);
+    const list = []
+      .concat(armorAdded ? [] : g.armor.map((name) => ({ name, qty: 1 })))
+      .concat(accAdded ? [] : g.accessories.map((name) => ({ name, qty: setQty(name) })))
+      .concat(job.items.map((name) => ({ name, qty: 1 })));
+    return { list: list.filter((x) => hasRecipe(x.name)), toolsOnly: armorAdded && accAdded };
+  }
 
   function qtyControl(name) {
     const q = cart.items[name] || 0;
@@ -158,27 +200,36 @@
               <div class="group-card"><h3>薬 <small>${esc(yieldNote(m[0]))}</small></h3>${itemList("", m)}</div>
               <p class="hint">個数は「欲しい個数」で入力してください。製作回数は自動で切り上げて計算します。</p>`;
     } else {
-      const groups = DATA.catalog.groups.filter((g) => g.kind === currentTab);
-      const idx = Math.min(currentGroup[currentTab] || 0, groups.length - 1);
+      const roles = rolesFor(currentTab);
+      const idx = Math.min(currentGroup[currentTab] || 0, roles.length - 1);
+      const role = roles[idx];
       const groupNames = (g) => [...g.armor, ...g.accessories, ...g.jobs.flatMap((j) => j.items)];
-      const chips = groups.length > 1 ? `<div class="chips role-chips">${groups.map((g, i) => {
-        const n = groupNames(g).reduce((s, name) => s + (cart.items[name] ? 1 : 0), 0);
-        return `<button type="button" class="chip${i === idx ? " is-active" : ""}" data-group="${i}">${esc(g.name)}${n ? ` <span class="chip-count">${n}</span>` : ""}</button>`;
+      const chips = roles.length > 1 ? `<div class="chips role-chips">${roles.map((r, i) => {
+        const names = new Set(r.sets.flatMap((gi) => groupNames(DATA.catalog.groups[gi])));
+        const n = [...names].reduce((s, name) => s + (cart.items[name] ? 1 : 0), 0);
+        return `<button type="button" class="chip${i === idx ? " is-active" : ""}" data-group="${i}">${jobIcon(r.name, "chip-icon")}${esc(r.name)}${n ? ` <span class="chip-count">${n}</span>` : ""}</button>`;
       }).join("")}</div>` : "";
-      body = chips + [groups[idx]].map((g) => {
-        const accNames = g.accessories;
-        const acc = itemList(g.accessoryNote ? `アクセサリ（${g.accessoryNote}）` : "アクセサリ", accNames);
-        const label = currentTab === "combat" ? "武器" : "道具";
+      const label = currentTab === "combat" ? "武器" : "道具";
+      const jobButtons = role.sets.flatMap((gi) => DATA.catalog.groups[gi].jobs.map((j, ji) => {
+        const { list } = jobAdds(DATA.catalog.groups[gi], j);
+        const disabled = !list.length;
+        return `<button type="button" class="job-btn" data-job="${gi}:${ji}"${disabled ? " disabled" : ""}
+          title="${esc(disabled ? "レシピ未登録の装備です" : list.map((x) => `${x.name} ×${x.qty}`).join("\n"))}">${jobIcon(j.job)}<span>${esc(j.job)}</span><b>+1</b></button>`;
+      })).join("");
+      const jobHint = currentTab === "combat"
+        ? "ジョブを押すと、そのジョブの防具・アクセサリ・武器をまとめて追加します（リングは2個）。防具・アクセサリが追加済みのときは武器だけを追加します。"
+        : "ジョブを押すと、防具・アクセサリ・道具（メイン・サブ）を追加します。2つ目以降のジョブは道具だけを追加します。";
+      const sets = role.sets.map((gi) => {
+        const g = DATA.catalog.groups[gi];
+        const m = g.name.match(/（([^）]+)）/);
+        const title = role.sets.length > 1 && m ? `${m[1].replace(/、/g, "・")} 用` : "";
+        const acc = itemList(g.accessoryNote ? `アクセサリ（${g.accessoryNote}）` : "アクセサリ", g.accessories);
         const jobs = g.jobs.length ? `<div class="item-block"><div class="item-block-head"><h4>${label}</h4></div>
-          <div class="jobs">${g.jobs.map((j) => `<div class="job"><span class="job-name">${esc(j.job)}</span>
+          <div class="jobs">${g.jobs.map((j) => `<div class="job"><span class="job-name">${jobIcon(j.job)}${esc(j.job)}</span>
             <div class="items">${j.items.map(qtyControl).join("")}</div></div>`).join("")}</div></div>` : "";
-        const set = [...g.armor, ...accNames].filter(hasRecipe).map((name) => ({ name, qty: setQty(name) }));
-        const setBtn = set.length ? `<button type="button" class="btn small btn-set" data-addset="${esc(JSON.stringify(set))}"
-            title="${esc(set.map((s) => `${s.name} ×${s.qty}`).join("\n"))}">防具＋アクセサリ 一式 +1</button>` : "";
-        return `<div class="group-card"><div class="group-head"><h3>${esc(g.name)}</h3>${setBtn}</div>
-          ${setBtn ? '<p class="hint set-hint">一式ボタンは防具5部位とアクセサリを1つずつ追加します（リングは2個）。</p>' : ""}
-          ${itemList("防具", g.armor)}${acc}${jobs}</div>`;
+        return `<div class="group-card">${title ? `<h3>${esc(title)}</h3>` : ""}${itemList("防具", g.armor)}${acc}${jobs}</div>`;
       }).join("");
+      body = `${chips}<div class="job-bar"><div class="job-buttons">${jobButtons}</div><p class="hint">${jobHint}</p></div>${sets}`;
     }
     return `<div class="tabs" role="tablist">${TABS.map((t) =>
       `<button type="button" role="tab" class="tab${t.id === currentTab ? " is-active" : ""}" aria-selected="${t.id === currentTab}" data-tab="${t.id}">${t.label}</button>`).join("")}</div>
@@ -259,7 +310,7 @@
 
   function renderOrder() {
     const r = compute(cart.list(), cart.brought);
-    app.innerHTML = `<div class="page-head"><h1>製作依頼の発注</h1>
+    app.innerHTML = `<div class="page-head"><p class="eyebrow">Order</p><h1>製作依頼の発注</h1>
         <p>欲しい装備・食事・薬を選ぶと、必要な素材と金額を自動で計算します。</p></div>
       <div class="order-grid">
         <section class="picker panel">${renderPicker()}</section>
@@ -334,15 +385,19 @@
     const t = e.target.closest("button, a");
     if (!t) return;
     if (t.dataset.tab) { currentTab = t.dataset.tab; save("liens.tab.v1", currentTab); document.querySelector(".picker").innerHTML = renderPicker(); return; }
-    if (t.dataset.group) { currentGroup[currentTab] = Number(t.dataset.group); save("liens.group.v1", currentGroup); document.querySelector(".picker").innerHTML = renderPicker(); return; }
-    if (t.dataset.step) { const n = t.dataset.name; cart.add(n, Number(t.dataset.step)); syncItemRow(n); refreshOrderParts(); return; }
-    if (t.dataset.addset) {
-      const set = JSON.parse(t.dataset.addset);
-      set.forEach((s) => { cart.add(s.name, s.qty); syncItemRow(s.name); });
+    if (t.dataset.group) { currentGroup[currentTab] = Number(t.dataset.group); save("liens.role.v2", currentGroup); document.querySelector(".picker").innerHTML = renderPicker(); return; }
+    if (t.dataset.job) {
+      const [gi, ji] = t.dataset.job.split(":").map(Number);
+      const g = DATA.catalog.groups[gi], job = g.jobs[ji];
+      const { list, toolsOnly } = jobAdds(g, job);
+      list.forEach((s) => { cart.add(s.name, s.qty); syncItemRow(s.name); });
       refreshOrderParts();
-      toast(`${set.length} 品目を追加しました`);
+      document.querySelector(".picker").innerHTML = renderPicker(); // ボタンの説明(追加内容)を更新
+      const toolWord = g.kind === "combat" ? "武器" : "道具";
+      toast(toolsOnly ? `${job.job}の${toolWord}を追加しました（防具・アクセサリは追加済み）` : `${job.job}の装備を追加しました`);
       return;
     }
+    if (t.dataset.step) { const n = t.dataset.name; cart.add(n, Number(t.dataset.step)); syncItemRow(n); refreshOrderParts(); return; }
     if (t.dataset.remove) { const n = t.dataset.remove; cart.set(n, 0); syncItemRow(n); refreshOrderParts(); return; }
     if (t.hasAttribute("data-clear")) { if (confirm("選んだものと持ち込み数をすべてリセットしますか？")) { cart.clear(); renderOrder(); } return; }
     if (t.hasAttribute("data-copy")) {
@@ -395,6 +450,65 @@
 
   function statusClass(s) { return "st-" + Math.max(0, CFG.statuses.indexOf(s)); }
 
+  // ---------- 製作手順（完成品 / 中間素材 / 末端素材、クラフターごと） ----------
+  const openPlans = new Set();
+  const craftersOf = (name) => (DATA.crafters && DATA.crafters[name]) || [];
+
+  function craftLevel(name, memo) {
+    if (memo.has(name)) return memo.get(name);
+    memo.set(name, 0); // ループ対策
+    const r = recipes[name];
+    let lv = 0;
+    if (r) lv = 1 + Math.max(0, ...r.materials.filter((m) => recipes[m.name] && m.name !== name).map((m) => craftLevel(m.name, memo)));
+    memo.set(name, lv);
+    return lv;
+  }
+
+  function groupByCrafter(list) {
+    const order = CFG.crafterOrder || [];
+    const groups = new Map();
+    list.forEach((c) => {
+      const jobs = craftersOf(c.name);
+      const key = jobs.length ? jobs.join("・") : "";
+      if (!groups.has(key)) groups.set(key, { key, jobs, items: [] });
+      groups.get(key).items.push(c);
+    });
+    const rank = (g) => (g.jobs.length ? Math.min(...g.jobs.map((j) => { const i = order.indexOf(j); return i < 0 ? 99 : i; })) : 999);
+    return [...groups.values()].sort((a, b) => rank(a) - rank(b) || a.key.localeCompare(b.key, "ja"));
+  }
+
+  function crafterGroupsHtml(list, showLevel) {
+    return groupByCrafter(list).map((g) => `<div class="plan-group">
+      <h5>${g.jobs.length ? g.jobs.map((j) => jobIcon(j)).join("") + esc(g.key) : '<span class="muted">製作職 未設定</span>'}</h5>
+      <ul>${g.items.map((c) => `<li>
+        <span class="plan-name">${showLevel ? `<span class="lv lv-${Math.min(c.level, 3)}">${c.level}段目</span>` : ""}${esc(c.name)}</span>
+        <span class="plan-num">${num(c.need)}個${c.yield > 1 ? `<small>${num(c.crafts)}回（1回${c.yield}個）</small>` : ""}</span></li>`).join("")}</ul></div>`).join("");
+  }
+
+  function renderPlan(o) {
+    const ex = Calc.expand(o.items, recipes);
+    const memo = new Map();
+    ex.crafts.forEach((c) => { c.level = craftLevel(c.name, memo); });
+    const finals = ex.crafts.filter((c) => c.isOrdered);
+    const inter = ex.crafts.filter((c) => !c.isOrdered).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name, "ja"));
+    const leaves = [...ex.leaves].map(([name, need]) => {
+      const p = priceMap.get(name) || {};
+      return { name, need, source: p.source || "", note: p.note || "", bring: (o.brought && o.brought[name]) || 0 };
+    }).sort(bySource);
+    const bySrc = new Map();
+    leaves.forEach((l) => { const k = l.source || "その他"; if (!bySrc.has(k)) bySrc.set(k, []); bySrc.get(k).push(l); });
+    const noCrafter = ex.crafts.filter((c) => !craftersOf(c.name).length).length;
+    return `<div class="plan-cols">
+      <section class="plan-col col-final"><h4>完成品</h4>${crafterGroupsHtml(finals, false)}</section>
+      <section class="plan-col col-inter"><h4>中間素材 <small>1段目から順に作る</small></h4>
+        ${inter.length ? crafterGroupsHtml(inter, true) : '<p class="muted">なし</p>'}</section>
+      <section class="plan-col col-leaf"><h4>末端素材</h4>${[...bySrc].map(([src, ls]) => `<div class="plan-group">
+        <h5>${esc(src)}</h5><ul>${ls.map((l) => `<li title="${esc(l.note)}"><span class="plan-name">${esc(l.name)}</span>
+          <span class="plan-num">${num(l.need)}個${l.bring ? `<small>持ち込み ${num(l.bring)}</small>` : ""}</span></li>`).join("")}</ul></div>`).join("")}</section>
+    </div>
+    <p class="hint">「1段目」は末端素材だけで作れる中間素材です。2段目は1段目の中間素材を使うので、1段目のあとに作ってください。${noCrafter ? `製作職が未設定のものが ${noCrafter} 件あります（スプレッドシートの「製作職」シートで設定できます）。` : ""}</p>`;
+  }
+
   function orderCard(o) {
     const total = o.materialCost + (Number(o.fee) || 0);
     const edit = crafterMode ? `<div class="crafter-edit" data-id="${esc(o.id)}">
@@ -402,7 +516,7 @@
         <label>手数料 (gil)<input name="fee" type="number" min="0" value="${o.fee == null ? "" : o.fee}"></label>
         <label>状態<select name="status">${CFG.statuses.map((s) => `<option${s === o.status ? " selected" : ""}>${s}</option>`).join("")}</select></label>
         <button type="button" class="btn btn-primary small" data-save="${esc(o.id)}">保存</button></div>` : "";
-    return `<article class="order-card">
+    return `<article class="order-card${openPlans.has(o.id) ? " is-wide" : ""}" data-st="${Math.max(0, CFG.statuses.indexOf(o.status))}">
       <header><span class="status ${statusClass(o.status)}">${esc(o.status)}</span>
         <strong class="who">${esc(o.requester)}</strong>
         <span class="meta">#${esc(o.id)} ・ ${fmtDate(o.createdAt)}</span></header>
@@ -413,17 +527,19 @@
         <div><dt>手数料</dt><dd>${o.fee == null ? '<span class="muted">未設定</span>' : gil(o.fee)}</dd></div>
         <div class="grand"><dt>合計</dt><dd>${gil(total)}</dd></div>
         <div><dt>製作者</dt><dd>${o.crafter ? esc(o.crafter) : '<span class="muted">未定</span>'}</dd></div>
-      </dl>${edit}</article>`;
+      </dl>${edit}
+      <details class="plan" data-plan="${esc(o.id)}"${openPlans.has(o.id) ? " open" : ""}><summary>製作手順を見る</summary>${openPlans.has(o.id) ? renderPlan(o) : ""}</details>
+      </article>`;
   }
 
   let ordersCache = null;
   async function renderStatus(force) {
     if (force || !ordersCache) {
-      if (!ordersCache) app.innerHTML = `<div class="page-head"><h1>注文状況</h1></div><div class="panel empty">読み込み中…</div>`;
+      if (!ordersCache) app.innerHTML = `<div class="page-head"><p class="eyebrow">Status</p><h1>注文状況</h1></div><div class="panel empty">読み込み中…</div>`;
       try { ordersCache = await Store.list(); }
       catch (err) {
         if (err.code === "auth") { showGate("合言葉が変わったようです。もう一度入力してください。"); return; }
-        app.innerHTML = `<div class="page-head"><h1>注文状況</h1></div><div class="panel empty">${esc(errorText(err))}<br><button type="button" class="btn small" data-reload>再読み込み</button></div>`;
+        app.innerHTML = `<div class="page-head"><p class="eyebrow">Status</p><h1>注文状況</h1></div><div class="panel empty">${esc(errorText(err))}<br><button type="button" class="btn small" data-reload>再読み込み</button></div>`;
         return;
       }
       if (!location.hash.startsWith("#status")) return; // 読み込み中に別ページへ移動した
@@ -437,7 +553,7 @@
     else if (statusFilter !== "すべて") list = list.filter((o) => o.status === statusFilter);
     if (q) list = list.filter((o) => (o.requester + " " + o.crafter + " " + o.items.map((i) => i.name).join(" ")).includes(q));
     const count = (f) => f === "すべて" ? all.length : f === "進行中" ? all.filter((o) => active.includes(o.status)).length : all.filter((o) => o.status === f).length;
-    app.innerHTML = `<div class="page-head"><h1>注文状況</h1><p>受け付けた製作依頼の一覧です。</p></div>
+    app.innerHTML = `<div class="page-head"><p class="eyebrow">Status</p><h1>注文状況</h1><p>受け付けた製作依頼の一覧です。</p></div>
       <div class="toolbar">
         <div class="chips">${filters.map((f) => `<button type="button" class="chip${f === statusFilter ? " is-active" : ""}" data-filter="${f}">${f} <span>${count(f)}</span></button>`).join("")}</div>
         <input type="search" class="search" placeholder="名前・品目で検索" value="${esc(q)}" data-status-query>
@@ -475,6 +591,19 @@
       }
     }
   });
+  // 製作手順は開いたときに計算して表示する
+  app.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (!d.matches || !d.matches("details.plan")) return;
+    const id = d.dataset.plan;
+    if (d.open) {
+      openPlans.add(id);
+      const o = ordersCache && ordersCache.find((x) => x.id === id);
+      if (o && !d.querySelector(".plan-cols")) d.insertAdjacentHTML("beforeend", renderPlan(o));
+    } else openPlans.delete(id);
+    d.closest(".order-card").classList.toggle("is-wide", d.open);
+  }, true);
+
   app.addEventListener("change", async (e) => {
     if (!e.target.matches("[data-crafter]")) return;
     if (e.target.checked && MODE === "sheets" && !Auth.crafter) {
@@ -502,7 +631,7 @@
   function renderPrices() {
     const groups = new Map();
     DATA.prices.items.forEach((p) => { const k = p.source || "その他"; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); });
-    app.innerHTML = `<div class="page-head"><h1>素材買取価格表</h1>
+    app.innerHTML = `<div class="page-head"><p class="eyebrow">Price List</p><h1>素材買取価格表</h1>
         <p>FCが素材を買い取るときの価格です。発注の素材費もこの価格で計算しています。</p>
         <p class="updated">最終更新: ${esc(DATA.prices.updated || "—")}${DATA.prices.updatedBy ? `（${esc(DATA.prices.updatedBy)}）` : ""}</p></div>
       <div class="toolbar"><input type="search" class="search" placeholder="素材名で絞り込み" data-price-query></div>
@@ -530,7 +659,7 @@
   // 初心者wikiページ（中身は今後追加）
   // =====================================================================
   function renderWiki() {
-    app.innerHTML = `<div class="page-head"><h1>初心者wiki</h1><p>FCの使い方や、ゲームの基本をまとめていく予定です。</p></div>
+    app.innerHTML = `<div class="page-head"><p class="eyebrow">Guide</p><h1>初心者wiki</h1><p>FCの使い方や、ゲームの基本をまとめていく予定です。</p></div>
       <div class="wiki-grid">
         <article class="panel wiki-article"><h2>製作依頼の出し方</h2>
           <ol>
@@ -561,7 +690,7 @@
   function showGate(message) {
     Auth.member = "";
     DATA = null;
-    app.innerHTML = `<div class="gate panel">
+    app.innerHTML = `<div class="gate panel"><p class="eyebrow">Members Only</p>
       <h1>Liens FC ポータル</h1>
       <p>FCメンバー用のページです。FCで共有されている合言葉を入力してください。</p>
       ${message ? `<p class="warn">${esc(message)}</p>` : ""}
@@ -606,6 +735,20 @@
       `データ: レシピ ${Object.keys(recipes).length} 件 ／ 買取価格 ${DATA.prices.items.length} 件（価格更新 ${DATA.prices.updated || "—"}）`;
     route();
   }
+
+  // ライト／ダーク切り替え
+  function applyThemeColor() {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = document.documentElement.dataset.theme === "light" ? "#f4f6fc" : "#0a0e1a";
+  }
+  const themeBtn = document.getElementById("themeToggle");
+  if (themeBtn) themeBtn.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("liens.theme", next);
+    applyThemeColor();
+  });
+  applyThemeColor();
 
   document.getElementById("proto-banner").hidden = MODE !== "local";
   window.addEventListener("hashchange", route);

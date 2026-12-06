@@ -5,22 +5,37 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Liens FC ポータル</title>
+  <meta name="theme-color" content="#0a0e1a">
+  <script>
+    // 画面のちらつきを防ぐため、CSSより先にテーマ（ライト／ダーク）を決める
+    (function () {
+      var t = localStorage.getItem("liens.theme");
+      if (!t) t = window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+JP:wght@400;500;700;800&display=swap">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <header class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="#order">
-        <span class="brand-mark" aria-hidden="true">◆</span>
+        <span class="brand-mark" aria-hidden="true">✦</span>
         <span class="brand-name">Liens</span>
         <span class="brand-sub">FC ポータル</span>
       </a>
-      <nav class="nav" aria-label="メインメニュー">
-        <a href="#order" data-route="order">発注</a>
-        <a href="#status" data-route="status">注文状況</a>
-        <a href="#prices" data-route="prices">買取価格表</a>
-        <a href="#wiki" data-route="wiki">初心者wiki</a>
-      </nav>
+      <div class="header-right">
+        <nav class="nav" aria-label="メインメニュー">
+          <a href="#order" data-route="order">発注</a>
+          <a href="#status" data-route="status">注文状況</a>
+          <a href="#prices" data-route="prices">買取価格表</a>
+          <a href="#wiki" data-route="wiki">初心者wiki</a>
+        </nav>
+        <button type="button" class="theme-toggle" id="themeToggle" aria-label="ライト／ダーク切り替え" title="ライト／ダーク切り替え">◐</button>
+      </div>
     </div>
   </header>
 
