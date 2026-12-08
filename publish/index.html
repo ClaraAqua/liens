@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Liens FC ポータル</title>
+  <meta name="theme-color" content="#0a0e1a">
+  <script>
+    // 画面のちらつきを防ぐため、CSSより先にテーマ（ライト／ダーク）を決める
+    (function () {
+      var t = localStorage.getItem("liens.theme");
+      if (!t) t = window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=BIZ+UDGothic:wght@700&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#order">
+        <span class="brand-mark" aria-hidden="true">✦</span>
+        <span class="brand-name">Liens</span>
+        <span class="brand-sub">FC ポータル</span>
+      </a>
+      <div class="header-right">
+        <nav class="nav" aria-label="メインメニュー">
+          <a href="#order" data-route="order">発注</a>
+          <a href="#status" data-route="status">注文状況</a>
+          <a href="#prices" data-route="prices">買取価格表</a>
+          <a href="#wiki" data-route="wiki">初心者wiki</a>
+          <a href="#consult" data-route="consult">相談窓口</a>
+        </nav>
+        <button type="button" class="theme-toggle" id="themeToggle" aria-label="ライト／ダーク切り替え" title="ライト／ダーク切り替え">◐</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="proto-banner" class="proto-banner" hidden>
+    <div class="wrap">試作版です。注文はこのブラウザの中にだけ保存されます（他のメンバーには見えません）。</div>
+  </div>
+
+  <main id="app" class="wrap" aria-live="polite"></main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p id="data-info"></p>
+      <p class="legal">記載されている会社名・製品名・システム名などは、各社の商標、または登録商標です。<br>
+        © SQUARE ENIX</p>
+    </div>
+  </footer>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/calc.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
