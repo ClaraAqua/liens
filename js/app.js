@@ -505,6 +505,46 @@
         <span class="plan-num">${num(c.need)}個${c.yield > 1 ? `<small>${num(c.crafts)}回（1回${c.yield}個）</small>` : ""}</span></li>`).join("")}</ul></div>`).join("");
   }
 
+  // ---------- 素材の入手に必要な通貨・採れる場所（買取価格表の「入手方法」から読む） ----------
+  // 書き方の例: 「クラフタースクリップ：125」「ギャザラースクリップ：300」「バイカラージェム：3」「店売り：120」「数理:10」
+  // 橙貨・紫貨の色は「入手手段」の列（例: 橙貨 / 紫貨 / 精選・橙貨）で見分ける
+  const CURRENCIES = [
+    { key: "token", label: "数理", icon: "token" },
+    { key: "orange-craft", label: "橙貨（クラフター）", icon: "orange" },
+    { key: "orange-gather", label: "橙貨（ギャザラー）", icon: "orange" },
+    { key: "purple-craft", label: "紫貨（クラフター）", icon: "purple" },
+    { key: "purple-gather", label: "紫貨（ギャザラー）", icon: "purple" },
+    { key: "bicolor", label: "バイカラージェム", icon: "bicolor" },
+    { key: "gil", label: "店売り", icon: "gil", suffix: " gil" },
+  ];
+  const CURRENCY_BY_KEY = Object.fromEntries(CURRENCIES.map((c) => [c.key, c]));
+  const CURRENCY_WORD = /^(クラフタースクリップ|ギャザラースクリップ|コスモクレジット|バイカラージェム|店売り|数理)/;
+  const curIcon = (c) => `<img class="cur-icon" src="img/currency/${c.icon}.png" alt="" width="16" height="16">`;
+
+  function currencyCosts(name) {
+    const p = priceMap.get(name);
+    if (!p) return [];
+    const note = String(p.note || ""), src = String(p.source || "");
+    const read = (word) => { const m = note.match(new RegExp(word + "\\s*[:：]\\s*([\\d,]+)")); return m ? Number(m[1].replace(/,/g, "")) : 0; };
+    const color = src.includes("紫貨") ? "purple" : src.includes("橙貨") ? "orange" : "";
+    const out = [];
+    const add = (key, per) => { if (per > 0) out.push({ key, per }); };
+    add("token", read("数理"));
+    if (color) { add(color + "-craft", read("クラフタースクリップ")); add(color + "-gather", read("ギャザラースクリップ")); }
+    add("bicolor", read("バイカラージェム"));
+    add("gil", read("店売り"));
+    return out;
+  }
+  // 入手方法から通貨の部分を除いた残り（採れる場所・時間など）
+  function placeText(name) {
+    const p = priceMap.get(name);
+    if (!p || !p.note) return "";
+    return String(p.note).split("\n")
+      .map((line) => line.split(/[/／]/).map((s) => s.trim()).filter((s) => s && !CURRENCY_WORD.test(s)).join("/"))
+      .filter(Boolean).join(" / ")
+      .replace(/~/g, "〜"); // 半角の「~」はフォントによって「¯」のように見えるため
+  }
+
   function renderPlan(o) {
     const ex = Calc.expand(o.items, recipes);
     const memo = new Map();
@@ -518,14 +558,31 @@
     const bySrc = new Map();
     leaves.forEach((l) => { const k = l.source || "その他"; if (!bySrc.has(k)) bySrc.set(k, []); bySrc.get(k).push(l); });
     const noCrafter = ex.crafts.filter((c) => !craftersOf(c.name).length).length;
+
+    // 通貨の合計（持ち込み分を除いた数で計算）
+    const curTotals = new Map();
+    const leafHtml = (l) => {
+      const buy = Math.max(0, l.need - l.bring);
+      const place = placeText(l.name);
+      const costs = currencyCosts(l.name).map((c) => {
+        const cur = CURRENCY_BY_KEY[c.key];
+        curTotals.set(c.key, (curTotals.get(c.key) || 0) + c.per * buy);
+        return `<small class="plan-cost">${curIcon(cur)}${esc(cur.label)} ${num(c.per)} × ${num(buy)} = <b>${num(c.per * buy)}${cur.suffix || ""}</b></small>`;
+      }).join("");
+      return `<li title="${esc(l.note)}"><span class="plan-name">${esc(l.name)}${place ? `<small class="plan-place">${esc(place)}</small>` : ""}${costs}</span>
+        <span class="plan-num">${num(l.need)}個${l.bring ? `<small>持ち込み ${num(l.bring)}</small>` : ""}</span></li>`;
+    };
+    const leafCol = [...bySrc].map(([src, ls]) => `<div class="plan-group"><h5>${esc(src)}</h5><ul>${ls.map(leafHtml).join("")}</ul></div>`).join("");
+    const curSummary = CURRENCIES.filter((c) => curTotals.get(c.key) > 0).map((c) =>
+      `<div class="cur-total">${curIcon(c)}<span>${esc(c.label)}</span><b>${num(curTotals.get(c.key))}${c.suffix || ""}</b></div>`).join("");
+
     return `<div class="plan-cols">
       <section class="plan-col col-final"><h4>完成品</h4>${crafterGroupsHtml(finals, false)}</section>
       <section class="plan-col col-inter"><h4>中間素材 <small>1段目から順に作る</small></h4>
         ${inter.length ? crafterGroupsHtml(inter, true) : '<p class="muted">なし</p>'}</section>
-      <section class="plan-col col-leaf"><h4>末端素材</h4>${[...bySrc].map(([src, ls]) => `<div class="plan-group">
-        <h5>${esc(src)}</h5><ul>${ls.map((l) => `<li title="${esc(l.note)}"><span class="plan-name">${esc(l.name)}</span>
-          <span class="plan-num">${num(l.need)}個${l.bring ? `<small>持ち込み ${num(l.bring)}</small>` : ""}</span></li>`).join("")}</ul></div>`).join("")}</section>
+      <section class="plan-col col-leaf"><h4>末端素材</h4>${leafCol}</section>
     </div>
+    ${curSummary ? `<div class="cur-summary"><h5>素材の入手に必要な通貨 <small>持ち込み分を除いた合計</small></h5><div class="cur-totals">${curSummary}</div></div>` : ""}
     <p class="hint">「1段目」は末端素材だけで作れる中間素材です。2段目は1段目の中間素材を使うので、1段目のあとに作ってください。${noCrafter ? `製作職が未設定のものが ${noCrafter} 件あります（スプレッドシートの「製作職」シートで設定できます）。` : ""}</p>`;
   }
 
