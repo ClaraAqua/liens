@@ -182,7 +182,7 @@
     return { list: list.filter((x) => hasRecipe(x.name)), toolsOnly: armorAdded && accAdded };
   }
 
-  function qtyControl(name) {
+  function qtyControl(name, opts) {
     const q = cart.items[name] || 0;
     if (!hasRecipe(name)) {
       return `<div class="item is-disabled" title="${esc(name)}">
@@ -195,13 +195,14 @@
         <button type="button" class="step" data-step="-1" data-name="${esc(name)}" aria-label="${esc(name)}を1つ減らす">−</button>
         <input type="number" min="0" max="999" inputmode="numeric" value="${q}" data-qty="${esc(name)}" aria-label="${esc(name)}の個数">
         <button type="button" class="step" data-step="1" data-name="${esc(name)}" aria-label="${esc(name)}を1つ増やす">＋</button>
-      </span></div>`;
+      </span>${opts && opts.stack ? `<button type="button" class="step-stack" data-step="99" data-name="${esc(name)}" title="1スタック（99個）増やす" aria-label="${esc(name)}を99個増やす">+99</button>` : ""}</div>`;
   }
 
-  function itemList(title, names) {
+  // opts.stack: 食事・薬のように99個単位で頼むものは「+99」ボタンを付ける
+  function itemList(title, names, opts) {
     if (!names.length) return "";
     return `<div class="item-block">${title ? `<div class="item-block-head"><h4>${esc(title)}</h4></div>` : ""}
-      <div class="items">${names.map(qtyControl).join("")}</div></div>`;
+      <div class="items">${names.map((n) => qtyControl(n, opts)).join("")}</div></div>`;
   }
 
   // 一式: 防具＋アクセサリを1つずつ。リングは左右2つ必要なので2個
@@ -212,9 +213,9 @@
     if (currentTab === "consumable") {
       const yieldNote = (n) => (recipes[n] && recipes[n].yield > 1 ? `（1回の製作で${recipes[n].yield}個）` : "");
       const f = DATA.catalog.foods, m = DATA.catalog.meds;
-      body = `<div class="group-card"><h3>食事 <small>${esc(yieldNote(f[0]))}</small></h3>${itemList("", f)}</div>
-              <div class="group-card"><h3>薬 <small>${esc(yieldNote(m[0]))}</small></h3>${itemList("", m)}</div>
-              <p class="hint">個数は「欲しい個数」で入力してください。製作回数は自動で切り上げて計算します。</p>`;
+      body = `<div class="group-card"><h3>食事 <small>${esc(yieldNote(f[0]))}</small></h3>${itemList("", f, { stack: true })}</div>
+              <div class="group-card"><h3>薬 <small>${esc(yieldNote(m[0]))}</small></h3>${itemList("", m, { stack: true })}</div>
+              <p class="hint">個数は「欲しい個数」で入力してください。「+99」で1スタック（99個）ずつ増やせます。製作回数は自動で切り上げて計算します。</p>`;
     } else {
       const roles = rolesFor(currentTab);
       const idx = Math.min(currentGroup[currentTab] || 0, roles.length - 1);
