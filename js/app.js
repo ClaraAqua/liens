@@ -77,12 +77,14 @@
       if (o) { Object.assign(o, patch, { updatedAt: new Date().toISOString() }); save(this.key, all); }
       return o;
     },
+    async remove(id) { save(this.key, load(this.key, []).filter((x) => x.id !== id)); },
     async checkCrafter() { return true; },
   };
   const SheetsStore = {
     async list() { return (await api("orders")).orders; },
     async add(order) { return (await api("order", { order })).order; },
     async update(id, patch) { return (await api("update", { id, patch, crafterKey: Auth.crafter })).order; },
+    async remove(id) { await api("delete", { id, crafterKey: Auth.crafter }); },
     async checkCrafter(pw) { try { await api("checkCrafter", { crafterKey: pw }); return true; } catch (e) { if (e.code === "crafter-auth") return false; throw e; } },
   };
   const Store = MODE === "sheets" ? SheetsStore : LocalStore;
@@ -119,8 +121,22 @@
     const ex = Calc.expand(items, recipes);
     const pr = Calc.price(ex.leaves, priceMap, brought);
     pr.rows.sort(bySource);
-    return { ...ex, ...pr };
+    return { ...ex, ...pr, tokens: tokensOf(pr.rows) };
   }
+
+  // 数理（トークン）: 買取価格表の備考「数理:10」から、素材1個に必要な数を読む
+  function tokenCost(name) {
+    const p = priceMap.get(name);
+    const m = p && String(p.note || "").match(/数理\s*[:：]\s*(\d+)/);
+    return m ? Number(m[1]) : 0;
+  }
+  // need: 必要な素材すべての分 ／ buy: 持ち込みを差し引いた分
+  function tokensOf(rows) {
+    let need = 0, buy = 0;
+    rows.forEach((r) => { const c = tokenCost(r.name); need += c * r.need; buy += c * r.buy; });
+    return { need, buy };
+  }
+  const tokenText = (t) => `${num(t.need)}${t.buy !== t.need ? `（持ち込み差引後 ${num(t.buy)}）` : ""}`;
 
   // =====================================================================
   // 発注ページ
@@ -254,6 +270,7 @@
         <div><dt>製作手数料</dt><dd class="muted">製作者が受付時に設定</dd></div>
         <div class="grand"><dt>現時点の合計</dt><dd>${gil(r.materialCost)}</dd></div>
       </dl>
+      ${r.tokens.need ? `<dl class="totals tokens"><div><dt>必要な数理</dt><dd>${tokenText(r.tokens)}</dd></div></dl>` : ""}
       ${warn.map((w) => `<p class="warn">${esc(w)}</p>`).join("")}
       <a class="btn btn-primary block" href="#order-form">発注へ進む</a>`;
   }
@@ -362,6 +379,8 @@
     const lines = [`【製作依頼】${o.requester}`];
     o.items.forEach((it) => lines.push(`・${it.name} ×${it.qty}`));
     lines.push(`素材費: ${gil(o.materialCost)}${o.deduction ? `（持ち込み差引 −${gil(o.deduction)}）` : ""}`);
+    const t = compute(o.items, o.brought || {}).tokens;
+    if (t.need) lines.push(`必要な数理: ${tokenText(t)}`);
     if (o.note) lines.push(`メモ: ${o.note}`);
     return lines.join("\n");
   }
@@ -413,7 +432,7 @@
     const t = e.target;
     if (t.dataset.qty != null) { cart.set(t.dataset.qty, t.value); t.closest(".item").classList.toggle("is-selected", !!cart.items[t.dataset.qty]); refreshOrderParts(); }
     else if (t.dataset.bring != null) { cart.setBrought(t.dataset.bring, t.value); refreshOrderParts({ keepMaterials: true }); }
-    else if (t.dataset.sell != null) { updateSellTotal(); }
+    else if (t.dataset.sell != null) { setSell(t.dataset.sell, t.value); updateSellTotal(); }
   });
   app.addEventListener("change", (e) => {
     const t = e.target;
@@ -447,6 +466,7 @@
   // =====================================================================
   let statusFilter = "進行中";
   let crafterMode = false;
+  const CANCEL = "キャンセル";
 
   function statusClass(s) { return "st-" + Math.max(0, CFG.statuses.indexOf(s)); }
 
@@ -511,11 +531,13 @@
 
   function orderCard(o) {
     const total = o.materialCost + (Number(o.fee) || 0);
+    const tokens = compute(o.items, o.brought || {}).tokens;
     const edit = crafterMode ? `<div class="crafter-edit" data-id="${esc(o.id)}">
         <label>製作者<input name="crafter" value="${esc(o.crafter)}" maxlength="40"></label>
         <label>手数料 (gil)<input name="fee" type="number" min="0" value="${o.fee == null ? "" : o.fee}"></label>
         <label>状態<select name="status">${CFG.statuses.map((s) => `<option${s === o.status ? " selected" : ""}>${s}</option>`).join("")}</select></label>
-        <button type="button" class="btn btn-primary small" data-save="${esc(o.id)}">保存</button></div>` : "";
+        <button type="button" class="btn btn-primary small" data-save="${esc(o.id)}">保存</button>
+        <button type="button" class="btn small btn-delete" data-delete="${esc(o.id)}" title="この注文を一覧から完全に消します">削除</button></div>` : "";
     return `<article class="order-card${openPlans.has(o.id) ? " is-wide" : ""}" data-st="${Math.max(0, CFG.statuses.indexOf(o.status))}">
       <header><span class="status ${statusClass(o.status)}">${esc(o.status)}</span>
         <strong class="who">${esc(o.requester)}</strong>
@@ -527,6 +549,7 @@
         <div><dt>手数料</dt><dd>${o.fee == null ? '<span class="muted">未設定</span>' : gil(o.fee)}</dd></div>
         <div class="grand"><dt>合計</dt><dd>${gil(total)}</dd></div>
         <div><dt>製作者</dt><dd>${o.crafter ? esc(o.crafter) : '<span class="muted">未定</span>'}</dd></div>
+        ${tokens.need ? `<div class="tokens"><dt>必要な数理</dt><dd>${tokenText(tokens)}</dd></div>` : ""}
       </dl>${edit}
       <details class="plan" data-plan="${esc(o.id)}"${openPlans.has(o.id) ? " open" : ""}><summary>製作手順を見る</summary>${openPlans.has(o.id) ? renderPlan(o) : ""}</details>
       </article>`;
@@ -544,10 +567,13 @@
       }
       if (!location.hash.startsWith("#status")) return; // 読み込み中に別ページへ移動した
     }
-    const all = ordersCache;
+    // キャンセルした注文は製作者モードのときだけ表示する
+    const all = crafterMode ? ordersCache : ordersCache.filter((o) => o.status !== CANCEL);
+    const shownStatuses = crafterMode ? CFG.statuses : CFG.statuses.filter((s) => s !== CANCEL);
+    if (statusFilter !== "進行中" && statusFilter !== "すべて" && !shownStatuses.includes(statusFilter)) statusFilter = "進行中";
     const q = (load("liens.statusQuery.v1", "") || "").trim();
     const active = CFG.statuses.slice(0, 3);
-    const filters = ["進行中", ...CFG.statuses, "すべて"];
+    const filters = ["進行中", ...shownStatuses, "すべて"];
     let list = all;
     if (statusFilter === "進行中") list = list.filter((o) => active.includes(o.status));
     else if (statusFilter !== "すべて") list = list.filter((o) => o.status === statusFilter);
@@ -588,6 +614,24 @@
         t.disabled = false; t.textContent = "保存";
         if (err.code === "crafter-auth") { Auth.crafter = ""; crafterMode = false; renderStatus(); }
         alert("保存できませんでした。\n" + errorText(err));
+      }
+    }
+    if (t.dataset.delete) {
+      const id = t.dataset.delete;
+      const o = ordersCache && ordersCache.find((x) => x.id === id);
+      const who = o ? `${o.requester} さんの注文（#${id}）` : `注文 #${id}`;
+      if (!confirm(`${who}を削除します。\n一覧から完全に消えて、元に戻せません。よろしいですか？`)) return;
+      t.disabled = true; t.textContent = "削除中…";
+      try {
+        await Store.remove(id);
+        if (ordersCache) ordersCache = ordersCache.filter((x) => x.id !== id);
+        openPlans.delete(id);
+        toast("削除しました");
+        renderStatus();
+      } catch (err) {
+        t.disabled = false; t.textContent = "削除";
+        if (err.code === "crafter-auth") { Auth.crafter = ""; crafterMode = false; renderStatus(); }
+        alert("削除できませんでした。\n" + errorText(err));
       }
     }
   });
@@ -635,19 +679,86 @@
         <p>FCが素材を買い取るときの価格です。発注の素材費もこの価格で計算しています。</p>
         <p class="updated">最終更新: ${esc(DATA.prices.updated || "—")}${DATA.prices.updatedBy ? `（${esc(DATA.prices.updatedBy)}）` : ""}</p></div>
       <div class="toolbar"><input type="search" class="search" placeholder="素材名で絞り込み" data-price-query></div>
-      <div class="sell-bar panel"><span>売りたい数を入れると買取総額を計算します</span><strong id="sellTotal">0 gil</strong></div>
+      <div class="sell-bar panel"><span>売りたい数を入れると買取総額を計算します</span>
+        <span class="sell-bar-right"><strong id="sellTotal">${gil(sellTotal())}</strong>
+          <button type="button" class="btn small" data-sell-jump>買取票へ ↓</button></span></div>
       ${[...groups].map(([src, items]) => `<section class="panel price-group"><h2>${esc(src)}</h2>
-        <div class="table-wrap"><table class="price-table"><thead><tr><th>素材</th><th class="n">買取価格</th><th class="n">FC在庫</th><th>入手方法</th><th class="n">売る数</th></tr></thead><tbody>
-        ${items.map((p) => `<tr data-name="${esc(p.name)}"><td class="mat-name">${esc(p.name)}</td><td class="n strong">${num(p.price)}</td>
-          <td class="n">${p.stock == null ? "—" : num(p.stock)}</td><td class="note">${esc(p.note || "").replace(/\n/g, "<br>")}</td>
-          <td class="n"><input type="number" min="0" inputmode="numeric" class="bring" placeholder="0" data-sell="${esc(p.name)}" aria-label="${esc(p.name)}を売る数"></td></tr>`).join("")}
-        </tbody></table></div></section>`).join("")}`;
+        <div class="table-wrap"><table class="price-table"><thead><tr><th>素材</th><th class="n">買取価格</th><th class="n">FC在庫</th><th class="col-note">入手方法</th><th class="n">売る数</th></tr></thead><tbody>
+        ${items.map((p) => {
+          const note = esc(p.note || "").replace(/\n/g, "<br>");
+          return `<tr data-name="${esc(p.name)}"><td class="mat-name">${esc(p.name)}${note ? `<span class="mat-note">${note}</span>` : ""}</td>
+          <td class="n strong">${num(p.price)}</td>
+          <td class="n">${p.stock == null ? "—" : num(p.stock)}</td><td class="note">${note}</td>
+          <td class="n"><input type="number" min="0" inputmode="numeric" class="bring" placeholder="0" value="${sellQty[p.name] || ""}" data-sell="${esc(p.name)}" aria-label="${esc(p.name)}を売る数"></td></tr>`;
+        }).join("")}
+        </tbody></table></div></section>`).join("")}
+      <section class="panel" id="sell-sheet">${renderSellSheet()}</section>`;
+  }
+
+  // ---------- 買取票（売る数を入れた素材の一覧） ----------
+  const sellQty = load("liens.sell.v1", {}); // { 素材名: 売る数 }
+  function setSell(name, v) {
+    const n = Math.max(0, Math.min(99999, Math.floor(Number(v) || 0)));
+    if (n > 0) sellQty[name] = n; else delete sellQty[name];
+    save("liens.sell.v1", sellQty);
+  }
+  function sellRows() {
+    return DATA.prices.items.filter((p) => sellQty[p.name] > 0).map((p) => ({
+      name: p.name, qty: sellQty[p.name], unit: p.price, sub: p.price == null ? null : p.price * sellQty[p.name],
+    }));
+  }
+  const sellTotal = () => sellRows().reduce((s, r) => s + (r.sub || 0), 0);
+  function renderSellSheet() {
+    const rows = sellRows();
+    if (!rows.length) return `<h2>買取票</h2><p class="hint">売りたい素材の「売る数」を入れると、ここに買取票ができます。</p>`;
+    return `<h2>買取票</h2>
+      <div class="table-wrap"><table class="sell-table">
+        <thead><tr><th>素材</th><th class="n">数</th><th class="n">単価</th><th class="n">小計</th><th></th></tr></thead>
+        <tbody>${rows.map((r) => `<tr><td class="mat-name">${esc(r.name)}</td><td class="n">${num(r.qty)}</td>
+          <td class="n">${num(r.unit)}</td><td class="n strong">${r.sub == null ? "—" : num(r.sub)}</td>
+          <td class="n"><button type="button" class="x" data-sell-remove="${esc(r.name)}" aria-label="${esc(r.name)}を外す">×</button></td></tr>`).join("")}</tbody>
+        <tfoot><tr><td colspan="3">合計（${rows.length} 種類）</td><td class="n sell-grand">${gil(sellTotal())}</td><td></td></tr></tfoot>
+      </table></div>
+      <div class="form sell-form"><label>キャラクター名
+        <input maxlength="40" value="${esc(load("liens.requester.v1", ""))}" placeholder="例: Rita Weisenborn" data-seller></label></div>
+      <div class="form-actions" style="margin-top:16px">
+        <button type="button" class="btn btn-primary" data-sell-copy>内容をコピー（Discord用）</button>
+        <button type="button" class="btn" data-sell-clear>すべてクリア</button></div>`;
+  }
+  function sellText() {
+    const name = (load("liens.requester.v1", "") || "").trim() || "（名前未入力）";
+    const lines = [`【買取依頼】${name}`];
+    sellRows().forEach((r) => lines.push(`・${r.name} ×${r.qty}（${r.unit == null ? "価格未設定" : `${num(r.unit)} × ${r.qty} = ${gil(r.sub)}`}）`));
+    lines.push(`合計: ${gil(sellTotal())}`);
+    return lines.join("\n");
   }
   function updateSellTotal() {
-    let sum = 0;
-    app.querySelectorAll("[data-sell]").forEach((i) => { const p = priceMap.get(i.dataset.sell); sum += (Math.max(0, Number(i.value) || 0)) * ((p && p.price) || 0); });
-    const el = document.getElementById("sellTotal"); if (el) el.textContent = gil(sum);
+    const el = document.getElementById("sellTotal"); if (el) el.textContent = gil(sellTotal());
+    const sheet = document.getElementById("sell-sheet"); if (sheet) sheet.innerHTML = renderSellSheet();
   }
+  app.addEventListener("click", (e) => {
+    const t = e.target.closest("button");
+    if (!t) return;
+    if (t.hasAttribute("data-sell-jump")) { document.getElementById("sell-sheet").scrollIntoView({ behavior: "smooth" }); return; }
+    if (t.dataset.sellRemove) {
+      const n = t.dataset.sellRemove;
+      setSell(n, 0);
+      const inp = app.querySelector(`[data-sell="${CSS.escape(n)}"]`); if (inp) inp.value = "";
+      updateSellTotal(); return;
+    }
+    if (t.hasAttribute("data-sell-clear")) {
+      if (!confirm("買取票をすべてクリアしますか？")) return;
+      Object.keys(sellQty).forEach((n) => setSell(n, 0));
+      app.querySelectorAll("[data-sell]").forEach((i) => { i.value = ""; });
+      updateSellTotal(); return;
+    }
+    if (t.hasAttribute("data-sell-copy")) {
+      navigator.clipboard.writeText(sellText()).then(() => toast("コピーしました"), () => toast("コピーできませんでした"));
+    }
+  });
+  app.addEventListener("input", (e) => {
+    if (e.target.matches("[data-seller]")) save("liens.requester.v1", e.target.value.trim());
+  });
   app.addEventListener("input", (e) => {
     if (!e.target.matches("[data-price-query]")) return;
     const q = e.target.value.trim();
@@ -843,7 +954,7 @@
     Auth.member = "";
     DATA = null;
     app.innerHTML = `<div class="gate panel"><p class="eyebrow">Members Only</p>
-      <h1>Liens FC ポータル</h1>
+      <h1>${esc(CFG.siteName || "FC ポータル")}</h1>
       <p>FCメンバー用のページです。FCで共有されている合言葉を入力してください。</p>
       ${message ? `<p class="warn">${esc(message)}</p>` : ""}
       <form id="gateForm" class="form">

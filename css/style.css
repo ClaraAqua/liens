@@ -117,7 +117,8 @@ img { display: inline-block; }
   background: var(--accent-grad); color: #fff; font-size: 13px;
   box-shadow: 0 6px 18px -6px rgba(var(--accent-rgb), .8);
 }
-.brand-name { font-weight: 800; font-size: 22px; letter-spacing: .01em; }
+.brand-icon { width: 34px; height: 34px; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .35)); }
+.brand-name { font-weight: 800; font-size: 22px; letter-spacing: .01em; white-space: nowrap; }
 .brand-sub { font-size: 12px; color: var(--text-3); font-weight: 500; letter-spacing: .08em; }
 .header-right { display: flex; align-items: center; gap: 10px; }
 .nav { display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
@@ -363,7 +364,12 @@ details[open] > summary::before { transform: rotate(90deg); }
 .order-money dd small { display: block; color: var(--ok); font-weight: 500; }
 .order-money .grand dt { color: var(--text); font-weight: 700; }
 .order-money .grand dd { font-size: 16px; font-weight: 800; color: var(--gold); }
-.crafter-edit { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 10px; align-items: end; margin-top: 14px; padding: 14px; border-radius: var(--r-md); border: 1px dashed rgba(var(--accent-rgb), .4); background: rgba(var(--accent-rgb), .05); }
+.order-money .tokens { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 6px; }
+.order-money .tokens dd { color: var(--info); }
+.totals.tokens dd { color: var(--info); font-weight: 700; text-align: right; }
+.btn-delete { color: var(--ng); border-color: rgba(251, 113, 133, .35); background: transparent; }
+.btn-delete:hover { background: var(--ng-soft); border-color: var(--ng); }
+.crafter-edit { display: grid; grid-template-columns: 1fr 1fr 1fr auto auto; gap: 10px; align-items: end; margin-top: 14px; padding: 14px; border-radius: var(--r-md); border: 1px dashed rgba(var(--accent-rgb), .4); background: rgba(var(--accent-rgb), .05); }
 .crafter-edit label { display: grid; gap: 4px; font-size: 11px; color: var(--text-3); font-weight: 600; }
 .crafter-edit input, .crafter-edit select { border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 8px; background: var(--field); min-width: 0; font-size: 13px; }
 .crafter-edit select option { background: var(--solid); }
@@ -402,6 +408,13 @@ details.plan { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--
 .sell-bar span { color: var(--text-2); font-size: 13px; }
 .sell-bar strong { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; background: var(--gold-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .price-group h2 { font-size: 16px; }
+.sell-bar-right { display: flex; align-items: center; gap: 12px; }
+.mat-note { display: none; }
+.sell-table tfoot td { font-weight: 700; border-bottom: none; padding-top: 14px; }
+.sell-grand { font-size: 20px; font-weight: 800; background: var(--gold-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.sell-form { margin-top: 16px; max-width: 360px; }
+.sell-form input { border: 1px solid var(--border-strong); border-radius: 12px; padding: 10px 14px; background: var(--field); font-weight: 400; }
+.sell-form input:focus { outline: none; border-color: rgba(var(--accent-rgb), .8); box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .18); }
 @media (min-width: 561px) {
   .price-table { table-layout: fixed; }
   .price-table th:nth-child(1) { width: 26%; }
@@ -507,6 +520,12 @@ details.plan { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--
   .mat-table th, .mat-table td { padding: 9px 5px; }
   .mat-name { white-space: normal; min-width: 7em; }
   input.bring { width: 54px; }
-  .price-table .note { display: none; }
+  /* スマホ：入手方法の列はなくし、素材名の下に表示する */
+  .price-table .note, .price-table .col-note { display: none; }
+  .price-table .mat-note { display: block; font-size: 12px; font-weight: 400; color: var(--text-2); line-height: 1.5; margin-top: 3px; white-space: normal; }
+  .price-table th, .price-table td { padding: 9px 6px; }
+  .sell-bar { flex-wrap: wrap; gap: 6px; padding: 10px 14px; }
+  .sell-bar > span:first-child { font-size: 12px; }
+  .sell-table th, .sell-table td { padding: 9px 6px; }
   .order-card { padding: 16px 16px 14px 20px; }
 }

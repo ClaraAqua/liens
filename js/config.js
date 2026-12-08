@@ -3,7 +3,7 @@
  *       "sheets" … Googleスプレッドシート連携。endpoint に Apps Script のウェブアプリURLを入れる
  */
 window.LIENS_CONFIG = {
-  siteName: "Liens FC ポータル",
+  siteName: "Little garden FC ポータル",
   mode: "sheets",
   endpoint: "https://script.google.com/macros/s/AKfycbwgKn2BB037v4b9HLvJ0peP3oPM51d5mIYdywYhxbi98HF9wr674ukKXp1qaIOfSLkG/exec",
   // 相談窓口：相談箱（別のスプレッドシート）の Apps Script ウェブアプリURL（…/exec）
