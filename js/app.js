@@ -674,8 +674,160 @@
       </div>`;
   }
 
+  // =====================================================================
+  // 相談窓口ページ
+  // 相談は「相談箱」の Apps Script（FCの注文とは別のスプレッドシート）に送る。
+  // 匿名のため、合言葉や相談内容はブラウザに保存しない（このページを開いている間だけ覚えておく）。
+  // =====================================================================
+  let consultTab = "new";        // "new"（相談する） | "view"（返信を見る）
+  let consultReplyDays = 3;
+  let consultDone = null;        // 送信した直後の結果
+  let consultSession = null;     // { code, pass, data } 返信を見ている相談
+  const consultDraft = { body: "", pass: "" };
+
+  async function consultApi(action, extra) {
+    let res;
+    try {
+      res = await fetch(CFG.consultEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(Object.assign({ action }, extra || {})),
+      });
+    } catch (e) { throw new Error("通信できませんでした。電波の状態を確認して、もう一度お試しください。"); }
+    let j;
+    try { j = await res.json(); } catch (e) { throw new Error("相談窓口からの返事を読めませんでした。少し時間をおいてお試しください。"); }
+    if (!j.ok) throw new Error(j.error || "エラーが起きました。");
+    return j;
+  }
+
+  const consultStatusText = (s) => ({
+    "未読": `まだ運営が読んでいません。${consultReplyDays}日以内を目安に返信します。`,
+    "確認中": "運営が読みました。返信まで少しお待ちください。",
+    "返信済み": "運営から返信があります。",
+    "完了": "この相談は完了しています。続きを書くと、また運営に届きます。",
+  }[s] || s);
+  const replyDaysTag = () => `<span data-reply-days>${consultReplyDays}</span>`;
+
+  function renderConsult() {
+    const head = `<div class="page-head"><p class="eyebrow">Consultation</p><h1>相談窓口</h1>
+      <p>名前を出さずに、FCの運営メンバーへ相談できます。内容は運営メンバーだけが読みます。</p></div>`;
+    if (!CFG.consultEndpoint) { app.innerHTML = head + `<div class="panel empty">相談窓口は準備中です。</div>`; return; }
+    if (!renderConsult.infoLoaded) {
+      renderConsult.infoLoaded = true;
+      consultApi("info").then((j) => {
+        consultReplyDays = j.replyDays;
+        document.querySelectorAll("[data-reply-days]").forEach((el) => { el.textContent = consultReplyDays; });
+      }).catch(() => { renderConsult.infoLoaded = false; });
+    }
+    const tabs = `<div class="tabs" role="tablist">
+      <button type="button" class="tab${consultTab === "new" ? " is-active" : ""}" data-ctab="new">相談する</button>
+      <button type="button" class="tab${consultTab === "view" ? " is-active" : ""}" data-ctab="view">返信を見る</button></div>`;
+    app.innerHTML = head + `<div class="consult-grid">
+      <section class="panel">${tabs}${consultTab === "new" ? consultNewHtml() : consultViewHtml()}</section>
+      ${consultAboutHtml()}</div>`;
+  }
+
+  function consultNewHtml() {
+    if (consultDone) {
+      const again = `<div class="form-actions"><button type="button" class="btn" data-cact="again">もう一件相談する</button></div>`;
+      if (!consultDone.wantsReply) return `<p>相談を受け付けました。ありがとうございます。運営メンバーが必ず目を通します。</p>${again}`;
+      return `<p>相談を受け付けました。あなたの受付番号はこちらです。</p>
+        <div class="consult-code">${esc(consultDone.code)}</div>
+        <p class="warn">この受付番号と合言葉は、スクリーンショットなどで必ず控えてください。なくすと返信が読めなくなります。</p>
+        <p>運営は <strong>${replyDaysTag()}日以内</strong> を目安に返信します。「返信を見る」から確認してください。</p>${again}`;
+    }
+    return `<form id="consultForm" class="form">
+      <label>相談内容
+        <textarea name="body" maxlength="2000" placeholder="困っていること、気になっていることを自由に書いてください。">${esc(consultDraft.body)}</textarea></label>
+      <label><span>合言葉 <span class="muted" style="font-weight:400">（返信がほしい人だけ）</span></span>
+        <span class="hint" style="margin:0;font-weight:400">運営からの返信を読むときに使います。4文字以上で、自分で決めてください。返信が不要なら空欄のままで大丈夫です。</span>
+        <input name="pass" maxlength="32" autocomplete="off" placeholder="例：もちもちチョコボ" value="${esc(consultDraft.pass)}"></label>
+      <div class="form-actions"><button type="submit" class="btn btn-primary">送信する</button></div>
+    </form>`;
+  }
+
+  function consultViewHtml() {
+    if (!consultSession) {
+      return `<form id="consultViewForm" class="form">
+        <label>受付番号<input name="code" maxlength="10" autocomplete="off" placeholder="例：K7R2" style="text-transform:uppercase"></label>
+        <label>合言葉<input name="pass" type="password" maxlength="32" autocomplete="off"></label>
+        <div class="form-actions"><button type="submit" class="btn btn-primary">確認する</button></div>
+      </form>`;
+    }
+    const r = consultSession.data;
+    return `<div class="consult-status"><span class="code-sm">${esc(r.code)}</span>
+        <span class="status cs-${esc(r.status)}">${esc(r.status)}</span><span>${esc(consultStatusText(r.status))}</span></div>
+      <div class="thread">${r.messages.map((m) => `<div class="bubble ${m.from === "運営" ? "staff" : "me"}"><span class="meta">${esc(m.from)}・${esc(m.at)}</span>${esc(m.text)}</div>`).join("")}</div>
+      <form id="consultMoreForm" class="form">
+        <label>続きを書く<textarea name="body" maxlength="2000" style="min-height:110px"></textarea></label>
+        <div class="form-actions"><button type="submit" class="btn btn-primary">送信する</button>
+          <button type="button" class="btn" data-cact="close">閉じる</button></div>
+      </form>`;
+  }
+
+  function consultAboutHtml() {
+    return `<aside class="panel consult-about"><h2>匿名について</h2>
+      <ul>
+        <li>名前・Discordアカウント・Googleアカウントは記録されません。</li>
+        <li>運営にわかるのは、相談の内容と送られた日時だけです。</li>
+        <li>合言葉は暗号化して保存されるので、運営にも見えません。</li>
+        <li>運営は${replyDaysTag()}日以内を目安に返信します。</li>
+      </ul>
+      <p class="muted">ただし、内容に書いた出来事などから、誰の相談か想像できてしまうことはあります。</p></aside>`;
+  }
+
+  app.addEventListener("click", (e) => {
+    const t = e.target.closest("button");
+    if (!t) return;
+    if (t.dataset.ctab) { consultTab = t.dataset.ctab; renderConsult(); return; }
+    if (t.dataset.cact === "again") { consultDone = null; renderConsult(); return; }
+    if (t.dataset.cact === "close") { consultSession = null; renderConsult(); return; }
+  });
+  app.addEventListener("input", (e) => {
+    const f = e.target.form;
+    if (f && f.id === "consultForm" && e.target.name in consultDraft) consultDraft[e.target.name] = e.target.value;
+  });
+  app.addEventListener("submit", async (e) => {
+    const f = e.target;
+    if (!["consultForm", "consultViewForm", "consultMoreForm"].includes(f.id)) return;
+    e.preventDefault();
+    const btn = f.querySelector("button[type=submit]");
+    const label = btn.textContent;
+    const fail = (msg) => {
+      btn.disabled = false; btn.textContent = label;
+      let w = f.querySelector(".warn");
+      if (!w) { w = document.createElement("p"); w.className = "warn"; f.appendChild(w); }
+      w.textContent = msg;
+    };
+    const v = (name) => f.elements[name].value.trim();
+    btn.disabled = true; btn.textContent = "送信中…";
+    try {
+      let r;
+      if (f.id === "consultForm") {
+        const body = v("body"), pass = v("pass");
+        if (!body) return fail("相談内容を入力してください。");
+        if (pass && pass.length < 4) return fail("合言葉は4文字以上にしてください。");
+        r = (await consultApi("submit", { body, passphrase: pass })).result;
+        consultDone = r; consultDraft.body = ""; consultDraft.pass = "";
+      } else if (f.id === "consultViewForm") {
+        const code = v("code"), pass = v("pass");
+        if (!code || !pass) return fail("受付番号と合言葉を入力してください。");
+        r = (await consultApi("view", { code, passphrase: pass })).result;
+        consultSession = { code: r.code, pass, data: r };
+      } else {
+        const body = v("body");
+        if (!body) return fail("内容を入力してください。");
+        r = (await consultApi("add", { code: consultSession.code, passphrase: consultSession.pass, body })).result;
+        consultSession.data = r;
+        toast("送信しました");
+      }
+      if (r.replyDays) consultReplyDays = r.replyDays;
+      if (location.hash.startsWith("#consult")) renderConsult();
+    } catch (err) { fail(err.message); }
+  });
+
   // ---------- ルーティング ----------
-  const routes = { order: renderOrder, status: () => renderStatus(true), prices: renderPrices, wiki: renderWiki };
+  const routes = { order: renderOrder, status: () => renderStatus(true), prices: renderPrices, wiki: renderWiki, consult: renderConsult };
   function route() {
     if (!DATA) return;
     const name = (location.hash.replace(/^#/, "") || "order").split("?")[0];

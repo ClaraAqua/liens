@@ -6,7 +6,9 @@ window.LIENS_CONFIG = {
   siteName: "Liens FC ポータル",
   mode: "sheets",
   endpoint: "https://script.google.com/macros/s/AKfycbwgKn2BB037v4b9HLvJ0peP3oPM51d5mIYdywYhxbi98HF9wr674ukKXp1qaIOfSLkG/exec",
-  statuses: ["受付", "製作中", "完了", "受け渡し済み", "キャンセル"],
+  // 相談窓口：相談箱（別のスプレッドシート）の Apps Script ウェブアプリURL（…/exec）
+  consultEndpoint: "https://script.google.com/macros/s/AKfycbzsDX_hwn13uVY3yK3w9uClYyvRyG4qN8pfu4MIfIZY10t1S3tltInF3x7VY2AsvgnrBA/exec",
+  statuses:["受付", "製作中", "完了", "受け渡し済み", "キャンセル"],
 
   // 末端素材を並べる順（入手手段が この言葉で始まる ものから順に。上ほど入手が大変）
   sourceOrder: ["数理", "トークン", "伝説", "精選", "紫貨", "橙貨", "採掘", "園芸", "狩猟", "釣り"],
