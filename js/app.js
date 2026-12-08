@@ -535,14 +535,43 @@
     add("gil", read("店売り"));
     return out;
   }
-  // 入手方法から通貨の部分を除いた残り（採れる場所・時間など）
-  function placeText(name) {
+  // 入手方法から通貨の部分を除いた残り（採れる場所・時間など）を行ごとに返す。
+  // 「採掘：」「園芸：」「漁師：」のように職の名前で始まる部分は、別の行にする
+  const GATHER_WORD = /^(採掘|園芸|漁師|釣り|狩猟)\s*[:：]/;
+  function placeLines(name) {
     const p = priceMap.get(name);
-    if (!p || !p.note) return "";
-    return String(p.note).split("\n")
-      .map((line) => line.split(/[/／]/).map((s) => s.trim()).filter((s) => s && !CURRENCY_WORD.test(s)).join("/"))
-      .filter(Boolean).join(" / ")
-      .replace(/~/g, "〜"); // 半角の「~」はフォントによって「¯」のように見えるため
+    if (!p || !p.note) return [];
+    const lines = [];
+    String(p.note).split("\n").forEach((line) => {
+      let cur = [];
+      line.split(/[/／]/).map((s) => s.trim()).filter((s) => s && !CURRENCY_WORD.test(s)).forEach((s) => {
+        if (GATHER_WORD.test(s) && cur.length) { lines.push(cur.join("/")); cur = []; }
+        cur.push(s);
+      });
+      if (cur.length) lines.push(cur.join("/"));
+    });
+    return lines.map((l) => l.replace(/~/g, "〜")); // 半角の「~」はフォントによって「¯」のように見えるため
+  }
+
+  // 末端素材の見出し（入手手段）に付けるアイコン。入手手段に含まれる言葉の順に並べる
+  const SOURCE_ICONS = [
+    { word: "採掘", src: "img/jobs/Miner.png" },
+    { word: "園芸", src: "img/jobs/Botanist.png" },
+    { word: "釣り", src: "img/jobs/Fisher.png" },
+    { word: "漁師", src: "img/jobs/Fisher.png" },
+    { word: "狩猟", src: "img/jobs/DPSRole.png" },
+    { word: "数理", src: "img/currency/token.png" },
+    { word: "橙貨", src: "img/currency/orange.png" },
+    { word: "紫貨", src: "img/currency/purple.png" },
+    { word: "バイカラージェム", src: "img/currency/bicolor.png" },
+    { word: "店売り", src: "img/currency/gil.png" },
+  ];
+  function sourceIcons(src) {
+    const s = String(src || "");
+    return SOURCE_ICONS.map((i) => ({ i, at: s.indexOf(i.word) })).filter((x) => x.at >= 0)
+      .sort((a, b) => a.at - b.at)
+      .filter((x, k, arr) => arr.findIndex((y) => y.i.src === x.i.src) === k)
+      .map((x) => `<img class="src-icon" src="${x.i.src}" alt="" width="22" height="22">`).join("");
   }
 
   function renderPlan(o) {
@@ -563,16 +592,16 @@
     const curTotals = new Map();
     const leafHtml = (l) => {
       const buy = Math.max(0, l.need - l.bring);
-      const place = placeText(l.name);
+      const place = placeLines(l.name).map((t) => `<small class="plan-place">${esc(t)}</small>`).join("");
       const costs = currencyCosts(l.name).map((c) => {
         const cur = CURRENCY_BY_KEY[c.key];
         curTotals.set(c.key, (curTotals.get(c.key) || 0) + c.per * buy);
         return `<small class="plan-cost">${curIcon(cur)}${esc(cur.label)} ${num(c.per)} × ${num(buy)} = <b>${num(c.per * buy)}${cur.suffix || ""}</b></small>`;
       }).join("");
-      return `<li title="${esc(l.note)}"><span class="plan-name">${esc(l.name)}${place ? `<small class="plan-place">${esc(place)}</small>` : ""}${costs}</span>
+      return `<li title="${esc(l.note)}"><span class="plan-name">${esc(l.name)}${place}${costs}</span>
         <span class="plan-num">${num(l.need)}個${l.bring ? `<small>持ち込み ${num(l.bring)}</small>` : ""}</span></li>`;
     };
-    const leafCol = [...bySrc].map(([src, ls]) => `<div class="plan-group"><h5>${esc(src)}</h5><ul>${ls.map(leafHtml).join("")}</ul></div>`).join("");
+    const leafCol = [...bySrc].map(([src, ls]) => `<div class="plan-group"><h5>${sourceIcons(src)}${esc(src)}</h5><ul>${ls.map(leafHtml).join("")}</ul></div>`).join("");
     const curSummary = CURRENCIES.filter((c) => curTotals.get(c.key) > 0).map((c) =>
       `<div class="cur-total">${curIcon(c)}<span>${esc(c.label)}</span><b>${num(curTotals.get(c.key))}${c.suffix || ""}</b></div>`).join("");
 

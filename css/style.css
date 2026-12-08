@@ -390,6 +390,8 @@ details.plan { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--
 .plan-group + .plan-group { margin-top: 12px; }
 .plan-group h5 { font-size: 12.5px; font-weight: 700; margin: 0 0 4px; display: flex; align-items: center; flex-wrap: wrap; color: var(--text-2); }
 .plan-group h5 .job-icon { width: 24px; height: 24px; margin-right: 4px; }
+.plan-group h5 .src-icon { width: 22px; height: 22px; object-fit: contain; margin-right: 4px; border-radius: 6px; }
+.col-leaf .plan-group h5 { padding: 4px 0 6px; border-bottom: 1px dashed var(--border-strong); margin-bottom: 2px; color: var(--text); }
 .plan-group ul { list-style: none; margin: 0; padding: 0; }
 .plan-group li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .plan-group li:last-child { border-bottom: none; }
