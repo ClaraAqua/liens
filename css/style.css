@@ -123,7 +123,10 @@ img { display: inline-block; }
   line-height: 1.2; letter-spacing: .02em; white-space: nowrap;
 }
 .brand-name { color: var(--text); }
-.brand-sub { background: var(--accent-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.brand-sub {
+  color: var(--accent); display: inline-flex; align-items: center; gap: 12px;
+}
+.brand-sub::before { content: ""; width: 2px; height: 1em; border-radius: 1px; background: var(--border-strong); }
 .header-right { display: flex; align-items: center; gap: 10px; }
 .nav { display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
 .nav a { color: var(--text-2); padding: 7px 16px; border-radius: 999px; font-size: 14px; font-weight: 600; text-decoration: none; transition: color .2s, background .2s; }
