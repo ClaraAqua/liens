@@ -622,14 +622,18 @@
         <label>製作者<input name="crafter" value="${esc(o.crafter)}" maxlength="40"></label>
         <label>手数料 (gil)<input name="fee" type="number" min="0" value="${o.fee == null ? "" : o.fee}"></label>
         <label>状態<select name="status">${CFG.statuses.map((s) => `<option${s === o.status ? " selected" : ""}>${s}</option>`).join("")}</select></label>
-        <button type="button" class="btn btn-primary small" data-save="${esc(o.id)}">保存</button>
-        <button type="button" class="btn small btn-delete" data-delete="${esc(o.id)}" title="この注文を一覧から完全に消します">削除</button></div>` : "";
+        <label class="comment-field">製作者コメント（注文した人・全員に見えます）
+          <textarea name="comment" rows="2" maxlength="500" placeholder="例: 素材が揃い次第作ります / 金曜の夜に受け渡し予定です">${esc(o.comment || "")}</textarea></label>
+        <div class="crafter-actions">
+          <button type="button" class="btn small btn-delete" data-delete="${esc(o.id)}" title="この注文を一覧から完全に消します">削除</button>
+          <button type="button" class="btn btn-primary small" data-save="${esc(o.id)}">保存</button></div></div>` : "";
     return `<article class="order-card${openPlans.has(o.id) ? " is-wide" : ""}" data-st="${Math.max(0, CFG.statuses.indexOf(o.status))}">
       <header><span class="status ${statusClass(o.status)}">${esc(o.status)}</span>
         <strong class="who">${esc(o.requester)}</strong>
         <span class="meta">#${esc(o.id)} ・ ${fmtDate(o.createdAt)}</span></header>
       <ul class="order-items">${o.items.map((it) => `<li>${esc(it.name)} <span>×${it.qty}</span></li>`).join("")}</ul>
       ${o.note ? `<p class="order-note">${esc(o.note)}</p>` : ""}
+      ${o.comment ? `<div class="crafter-comment"><span class="crafter-comment-label">製作者より${o.crafter ? `（${esc(o.crafter)}）` : ""}</span>${esc(o.comment)}</div>` : ""}
       <dl class="order-money">
         <div><dt>素材費</dt><dd>${gil(o.materialCost)}${o.deduction ? `<small>（持ち込み −${num(o.deduction)}）</small>` : ""}</dd></div>
         <div><dt>手数料</dt><dd>${o.fee == null ? '<span class="muted">未設定</span>' : gil(o.fee)}</dd></div>
@@ -688,6 +692,7 @@
         crafter: box.querySelector("[name=crafter]").value.trim(),
         fee: fee === "" ? null : Math.max(0, Math.floor(Number(fee))),
         status: box.querySelector("[name=status]").value,
+        comment: box.querySelector("[name=comment]").value.trim(),
       };
       t.disabled = true; t.textContent = "保存中…";
       try {

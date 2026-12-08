@@ -118,8 +118,12 @@ img { display: inline-block; }
   box-shadow: 0 6px 18px -6px rgba(var(--accent-rgb), .8);
 }
 .brand-icon { width: 34px; height: 34px; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .35)); }
-.brand-name { font-weight: 800; font-size: 22px; letter-spacing: .01em; white-space: nowrap; }
-.brand-sub { font-size: 12px; color: var(--text-3); font-weight: 500; letter-spacing: .08em; }
+.brand-name, .brand-sub {
+  font-family: "Zen Maru Gothic", "BIZ UDPGothic", sans-serif; font-weight: 700; font-size: 23px;
+  line-height: 1.2; letter-spacing: .02em; white-space: nowrap;
+}
+.brand-name { color: var(--text); }
+.brand-sub { background: var(--accent-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .header-right { display: flex; align-items: center; gap: 10px; }
 .nav { display: flex; gap: 2px; padding: 4px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
 .nav a { color: var(--text-2); padding: 7px 16px; border-radius: 999px; font-size: 14px; font-weight: 600; text-decoration: none; transition: color .2s, background .2s; }
@@ -369,10 +373,19 @@ details[open] > summary::before { transform: rotate(90deg); }
 .totals.tokens dd { color: var(--info); font-weight: 700; text-align: right; }
 .btn-delete { color: var(--ng); border-color: rgba(251, 113, 133, .35); background: transparent; }
 .btn-delete:hover { background: var(--ng-soft); border-color: var(--ng); }
-.crafter-edit { display: grid; grid-template-columns: 1fr 1fr 1fr auto auto; gap: 10px; align-items: end; margin-top: 14px; padding: 14px; border-radius: var(--r-md); border: 1px dashed rgba(var(--accent-rgb), .4); background: rgba(var(--accent-rgb), .05); }
+.crafter-edit { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; margin-top: 14px; padding: 14px; border-radius: var(--r-md); border: 1px dashed rgba(var(--accent-rgb), .4); background: rgba(var(--accent-rgb), .05); }
 .crafter-edit label { display: grid; gap: 4px; font-size: 11px; color: var(--text-3); font-weight: 600; }
 .crafter-edit input, .crafter-edit select { border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 8px; background: var(--field); min-width: 0; font-size: 13px; }
 .crafter-edit select option { background: var(--solid); }
+.crafter-edit .comment-field { grid-column: 1 / -1; }
+.crafter-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+.crafter-edit textarea { border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 8px; background: var(--field); font-size: 13px; resize: vertical; min-height: 54px; color: var(--text); }
+.crafter-edit textarea:focus { outline: none; border-color: rgba(var(--accent-rgb), .8); box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .18); }
+.crafter-comment {
+  margin: 0 0 12px; padding: 10px 14px; border-radius: var(--r-sm); font-size: 13.5px; white-space: pre-wrap; word-break: break-word;
+  background: rgba(var(--gold-rgb), .08); border: 1px solid rgba(var(--gold-rgb), .3); border-left: 3px solid var(--gold);
+}
+.crafter-comment-label { display: block; font-size: 11.5px; font-weight: 700; color: var(--gold); margin-bottom: 2px; white-space: normal; }
 .empty { text-align: center; color: var(--text-2); padding: 48px; }
 
 /* ---------- production plan ---------- */
@@ -514,7 +527,9 @@ details.plan { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--
   .job { grid-template-columns: 1fr; gap: 4px; }
   .job-buttons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .order-cards { grid-template-columns: 1fr; }
-  .brand-sub { display: none; }
+  .brand-name, .brand-sub { font-size: 19px; }
+  .brand { gap: 8px; }
+  .brand-icon { width: 30px; height: 30px; }
   .header-inner { padding-top: 10px; padding-bottom: 10px; gap: 8px; }
   .header-right { width: 100%; gap: 8px; }
   .nav { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
