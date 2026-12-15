@@ -880,13 +880,65 @@
   // =====================================================================
   // 相談窓口ページ
   // 相談は「相談箱」の Apps Script（FCの注文とは別のスプレッドシート）に送る。
-  // 匿名のため、合言葉や相談内容はブラウザに保存しない（このページを開いている間だけ覚えておく）。
+  // 匿名のため、相談内容はブラウザに保存しない。受付番号と合言葉も、本人が「この端末に覚えておく」を選んだときだけ保存する。
   // =====================================================================
   let consultTab = "new";        // "new"（相談する） | "view"（返信を見る）
+  let consultTabChosen = false;  // 自分でタブを押したか
   let consultReplyDays = 3;
   let consultDone = null;        // 送信した直後の結果
   let consultSession = null;     // { code, pass, data } 返信を見ている相談
-  const consultDraft = { body: "", pass: "" };
+  const consultDraft = { body: "", pass: "", remember: false };
+
+  // ---- 「この端末に覚えておく」 ----
+  // 本人が選んだときだけ、受付番号と合言葉をこの端末（localStorage）に保存する。運営側には何も送らない。
+  // seen = 最後に見たときの運営の返信数。サーバーの返信数がこれより多ければ「新しい返信」。
+  const SAVED_KEY = "liens.consult.saved.v1";
+  const savedConsults = () => load(SAVED_KEY, []);
+  const setSavedConsults = (list) => { if (list.length) save(SAVED_KEY, list); else localStorage.removeItem(SAVED_KEY); };
+  const staffCount = (r) => r.messages.filter((m) => m.from === "運営").length;
+  const consultInfo = {};        // 受付番号 → { status, staff } または { error }
+  const hasNew = (s) => !!consultInfo[s.code] && consultInfo[s.code].staff > s.seen;
+
+  function rememberConsult(code, pass, data) {
+    const list = savedConsults().filter((s) => s.code !== code);
+    list.unshift({ code, pass, seen: data ? staffCount(data) : 0 });
+    setSavedConsults(list.slice(0, 10));
+    if (data) consultInfo[code] = { status: data.status, staff: staffCount(data) };
+    updateConsultBadge();
+  }
+  function forgetConsult(code) {
+    setSavedConsults(savedConsults().filter((s) => s.code !== code));
+    delete consultInfo[code];
+    updateConsultBadge();
+  }
+  function markConsultSeen(data) {
+    consultInfo[data.code] = { status: data.status, staff: staffCount(data) };
+    const list = savedConsults();
+    const s = list.find((x) => x.code === data.code);
+    if (s) { s.seen = staffCount(data); setSavedConsults(list); }
+    updateConsultBadge();
+  }
+  function updateConsultBadge() {
+    const a = document.querySelector('.nav a[data-route="consult"]');
+    if (a) a.classList.toggle("has-new", savedConsults().some(hasNew));
+  }
+  let consultChecking = null;
+  function checkSavedConsults() {
+    const list = savedConsults();
+    if (!CFG.consultEndpoint || !list.length) return Promise.resolve();
+    if (consultChecking) return consultChecking;
+    consultChecking = Promise.all(list.map((s) =>
+      consultApi("view", { code: s.code, passphrase: s.pass })
+        .then((j) => { consultInfo[s.code] = { status: j.result.status, staff: staffCount(j.result) }; })
+        .catch((e) => { consultInfo[s.code] = { error: e.message, missing: /違います/.test(e.message) }; })
+    )).then(() => {
+      consultChecking = null;
+      updateConsultBadge();
+      // 入力途中の画面は描き直さない（「相談する」を書いている最中など）
+      if (location.hash.startsWith("#consult") && !consultSession && !consultDone && (consultTab === "view" || (!consultTabChosen && list.some(hasNew)))) renderConsult();
+    });
+    return consultChecking;
+  }
   // 合言葉は半角英数字のみ。スマホでは英字キーボードを出し、勝手な大文字化・変換候補を止める
   const PASS_ATTRS = `autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="email"`;
   const PASS_RE = /^[A-Za-z0-9]{4,32}$/;
@@ -926,9 +978,11 @@
         document.querySelectorAll("[data-reply-days]").forEach((el) => { el.textContent = consultReplyDays; });
       }).catch(() => { renderConsult.infoLoaded = false; });
     }
+    // 新しい返信があれば、自分でタブを選ぶまでは「返信を見る」から表示する
+    if (!consultTabChosen && !consultDone && savedConsults().some(hasNew)) consultTab = "view";
     const tabs = `<div class="tabs" role="tablist">
       <button type="button" class="tab${consultTab === "new" ? " is-active" : ""}" data-ctab="new">相談する</button>
-      <button type="button" class="tab${consultTab === "view" ? " is-active" : ""}" data-ctab="view">返信を見る</button></div>`;
+      <button type="button" class="tab${consultTab === "view" ? " is-active" : ""}${savedConsults().some(hasNew) ? " has-new" : ""}" data-ctab="view">返信を見る</button></div>`;
     app.innerHTML = head + `<div class="consult-grid">
       <section class="panel">${tabs}${consultTab === "new" ? consultNewHtml() : consultViewHtml()}</section>
       ${consultAboutHtml()}</div>`;
@@ -940,7 +994,10 @@
       if (!consultDone.wantsReply) return `<p>相談を受け付けました。ありがとうございます。運営メンバーが必ず目を通します。</p>${again}`;
       return `<p>相談を受け付けました。あなたの受付番号はこちらです。</p>
         <div class="consult-code">${esc(consultDone.code)}</div>
-        <p class="warn">この受付番号と合言葉は、スクリーンショットなどで必ず控えてください。なくすと返信が読めなくなります。</p>
+        ${consultDone.remembered
+          ? `<p class="ok-note">この端末に受付番号と合言葉を保存しました。返信が届くと、ポータルを開いたときに「相談窓口」に<span class="new-dot"></span>印が出ます。</p>
+             <p class="muted">別の端末から見るときや、ブラウザのデータを消したときのために、受付番号と合言葉も控えておくと安心です。</p>`
+          : `<p class="warn">この受付番号と合言葉は、スクリーンショットなどで必ず控えてください。なくすと返信が読めなくなります。</p>`}
         <p>運営は <strong>${replyDaysTag()}日以内</strong> を目安に返信します。「返信を見る」から確認してください。</p>${again}`;
     }
     return `<form id="consultForm" class="form">
@@ -949,21 +1006,49 @@
       <label><span>合言葉 <span class="muted" style="font-weight:400">（返信がほしい人だけ）</span></span>
         <span class="hint" style="margin:0;font-weight:400">運営からの返信を読むときに使います。<strong>半角の英数字4〜32文字</strong>で、自分で決めてください（大文字・小文字は区別しません）。返信が不要なら空欄のままで大丈夫です。</span>
         <input name="pass" maxlength="32" ${PASS_ATTRS} placeholder="例：choco1234" value="${esc(consultDraft.pass)}"></label>
+      ${rememberCheckHtml(consultDraft.remember)}
       <div class="form-actions"><button type="submit" class="btn btn-primary">送信する</button></div>
     </form>`;
   }
 
+  function rememberCheckHtml(checked) {
+    return `<label class="check"><input type="checkbox" name="remember"${checked ? " checked" : ""}>
+        <span>この端末に受付番号と合言葉を覚えておく<span class="hint">返信が届くと「相談窓口」に印が出ます。運営には送られません。家族などと共有している端末では使わないでください。</span></span></label>`;
+  }
+
+  function savedConsultsHtml() {
+    const list = savedConsults();
+    if (!list.length) return "";
+    const rows = list.map((s) => {
+      const i = consultInfo[s.code];
+      const tag = !i ? `<span class="muted">確認中…</span>`
+        : i.missing ? `<span class="muted">見つかりません（運営が削除した可能性があります）</span>`
+        : i.error ? `<span class="muted">確認できませんでした</span>`
+        : hasNew(s) ? `<span class="new-badge">新しい返信</span>`
+        : `<span class="status cs-${esc(i.status)}">${esc(i.status)}</span>`;
+      return `<div class="saved-row"><span class="code-sm">${esc(s.code)}</span>${tag}
+        <span class="saved-actions">
+          ${i && i.missing ? "" : `<button type="button" class="btn small" data-copen="${esc(s.code)}">開く</button>`}
+          <button type="button" class="btn small btn-quiet" data-cforget="${esc(s.code)}">端末から消す</button></span></div>`;
+    }).join("");
+    return `<div class="saved-consults"><h3>この端末に保存した相談</h3>${rows}</div>
+      <p class="muted" style="margin:0 0 12px">ほかの相談を見るときは、下に受付番号と合言葉を入力してください。</p>`;
+  }
+
   function consultViewHtml() {
     if (!consultSession) {
-      return `<form id="consultViewForm" class="form">
+      return savedConsultsHtml() + `<form id="consultViewForm" class="form">
         <label>受付番号<input name="code" maxlength="10" autocomplete="off" placeholder="例：K7R2" style="text-transform:uppercase"></label>
         <label>合言葉 <span class="muted" style="font-weight:400">（半角英数字）</span><input name="pass" type="password" maxlength="32" ${PASS_ATTRS}></label>
+        ${rememberCheckHtml(false)}
         <div class="form-actions"><button type="submit" class="btn btn-primary">確認する</button></div>
       </form>`;
     }
     const r = consultSession.data;
+    const isSaved = savedConsults().some((s) => s.code === r.code);
     return `<div class="consult-status"><span class="code-sm">${esc(r.code)}</span>
-        <span class="status cs-${esc(r.status)}">${esc(r.status)}</span><span>${esc(consultStatusText(r.status))}</span></div>
+        <span class="status cs-${esc(r.status)}">${esc(r.status)}</span><span>${esc(consultStatusText(r.status))}</span>
+        <button type="button" class="btn small btn-quiet saved-toggle" data-cact="${isSaved ? "forget" : "remember"}">${isSaved ? "この端末から消す" : "この端末に覚えておく"}</button></div>
       <div class="thread">${r.messages.map((m) => `<div class="bubble ${m.from === "運営" ? "staff" : "me"}"><span class="meta">${esc(m.from)}・${esc(m.at)}</span>${esc(m.text)}</div>`).join("")}</div>
       <form id="consultMoreForm" class="form">
         <label>続きを書く<textarea name="body" maxlength="2000" style="min-height:110px"></textarea></label>
@@ -978,6 +1063,7 @@
         <li>名前・Discordアカウント・Googleアカウントは記録されません。</li>
         <li>運営にわかるのは、相談の内容と送られた日時だけです。</li>
         <li>合言葉は暗号化して保存されるので、運営にも見えません。</li>
+        <li>「この端末に覚えておく」を選んだときは、受付番号と合言葉がその端末の中にだけ保存されます。</li>
         <li>運営は${replyDaysTag()}日以内を目安に返信します。</li>
       </ul>
       <p class="muted">ただし、内容に書いた出来事などから、誰の相談か想像できてしまうことはあります。</p></aside>`;
@@ -986,13 +1072,42 @@
   app.addEventListener("click", (e) => {
     const t = e.target.closest("button");
     if (!t) return;
-    if (t.dataset.ctab) { consultTab = t.dataset.ctab; renderConsult(); return; }
+    if (t.dataset.ctab) {
+      consultTab = t.dataset.ctab;
+      consultTabChosen = true;
+      if (consultTab === "view") checkSavedConsults();
+      renderConsult(); return;
+    }
     if (t.dataset.cact === "again") { consultDone = null; renderConsult(); return; }
-    if (t.dataset.cact === "close") { consultSession = null; renderConsult(); return; }
+    if (t.dataset.cact === "close") { consultSession = null; renderConsult(); checkSavedConsults(); return; }
+    if (t.dataset.cact === "remember" && consultSession) {
+      rememberConsult(consultSession.code, consultSession.pass, consultSession.data);
+      toast("この端末に覚えておきました"); renderConsult(); return;
+    }
+    if (t.dataset.cact === "forget" && consultSession) {
+      forgetConsult(consultSession.code); toast("この端末から消しました"); renderConsult(); return;
+    }
+    if (t.dataset.cforget) {
+      if (!confirm(`受付番号 ${t.dataset.cforget} をこの端末から消します。\n（相談そのものは消えません。また見るときは受付番号と合言葉が必要です）`)) return;
+      forgetConsult(t.dataset.cforget); renderConsult(); return;
+    }
+    if (t.dataset.copen) {
+      const s = savedConsults().find((x) => x.code === t.dataset.copen);
+      if (!s) return;
+      t.disabled = true; t.textContent = "読み込み中…";
+      consultApi("view", { code: s.code, passphrase: s.pass }).then((j) => {
+        consultSession = { code: j.result.code, pass: s.pass, data: j.result };
+        markConsultSeen(j.result);
+        renderConsult();
+      }).catch((err) => { t.disabled = false; t.textContent = "開く"; toast(err.message); });
+      return;
+    }
   });
   app.addEventListener("input", (e) => {
     const f = e.target.form;
-    if (f && f.id === "consultForm" && e.target.name in consultDraft) consultDraft[e.target.name] = e.target.value;
+    if (f && f.id === "consultForm" && e.target.name in consultDraft) {
+      consultDraft[e.target.name] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+    }
   });
   app.addEventListener("submit", async (e) => {
     const f = e.target;
@@ -1014,18 +1129,24 @@
         const body = v("body"), pass = passOf(v("pass"));
         if (!body) return fail("相談内容を入力してください。");
         if (pass && !PASS_RE.test(pass)) return fail("合言葉は半角の英数字（a〜z・0〜9）で4〜32文字にしてください。ひらがな・記号は使えません。");
+        const remember = !!pass && f.elements.remember.checked;
         r = (await consultApi("submit", { body, passphrase: pass })).result;
-        consultDone = r; consultDraft.body = ""; consultDraft.pass = "";
+        if (remember && r.wantsReply) rememberConsult(r.code, pass.toLowerCase(), null);
+        consultDone = Object.assign({}, r, { remembered: remember && r.wantsReply });
+        consultDraft.body = ""; consultDraft.pass = ""; consultDraft.remember = false;
       } else if (f.id === "consultViewForm") {
         const code = v("code"), pass = passOf(v("pass"));
         if (!code || !pass) return fail("受付番号と合言葉を入力してください。");
         r = (await consultApi("view", { code, passphrase: pass })).result;
         consultSession = { code: r.code, pass, data: r };
+        if (f.elements.remember.checked) rememberConsult(r.code, pass, r);
+        markConsultSeen(r);
       } else {
         const body = v("body");
         if (!body) return fail("内容を入力してください。");
         r = (await consultApi("add", { code: consultSession.code, passphrase: consultSession.pass, body })).result;
         consultSession.data = r;
+        markConsultSeen(r);
         toast("送信しました");
       }
       if (r.replyDays) consultReplyDays = r.replyDays;
@@ -1093,6 +1214,7 @@
     document.getElementById("data-info").textContent =
       `データ: レシピ ${Object.keys(recipes).length} 件 ／ 買取価格 ${DATA.prices.items.length} 件（価格更新 ${DATA.prices.updated || "—"}）`;
     route();
+    checkSavedConsults();   // この端末に保存した相談に、新しい返信が来ていないか見る
   }
 
   // ライト／ダーク切り替え
