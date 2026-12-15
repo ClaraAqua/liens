@@ -887,6 +887,10 @@
   let consultDone = null;        // 送信した直後の結果
   let consultSession = null;     // { code, pass, data } 返信を見ている相談
   const consultDraft = { body: "", pass: "" };
+  // 合言葉は半角英数字のみ。スマホでは英字キーボードを出し、勝手な大文字化・変換候補を止める
+  const PASS_ATTRS = `autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="email"`;
+  const PASS_RE = /^[A-Za-z0-9]{4,32}$/;
+  const passOf = (s) => s.normalize("NFKC").trim();   // 全角の英数字は半角に直す
 
   async function consultApi(action, extra) {
     let res;
@@ -943,8 +947,8 @@
       <label>相談内容
         <textarea name="body" maxlength="2000" placeholder="困っていること、気になっていることを自由に書いてください。">${esc(consultDraft.body)}</textarea></label>
       <label><span>合言葉 <span class="muted" style="font-weight:400">（返信がほしい人だけ）</span></span>
-        <span class="hint" style="margin:0;font-weight:400">運営からの返信を読むときに使います。4文字以上で、自分で決めてください。返信が不要なら空欄のままで大丈夫です。</span>
-        <input name="pass" maxlength="32" autocomplete="off" placeholder="例：もちもちチョコボ" value="${esc(consultDraft.pass)}"></label>
+        <span class="hint" style="margin:0;font-weight:400">運営からの返信を読むときに使います。<strong>半角の英数字4〜32文字</strong>で、自分で決めてください（大文字・小文字は区別しません）。返信が不要なら空欄のままで大丈夫です。</span>
+        <input name="pass" maxlength="32" ${PASS_ATTRS} placeholder="例：choco1234" value="${esc(consultDraft.pass)}"></label>
       <div class="form-actions"><button type="submit" class="btn btn-primary">送信する</button></div>
     </form>`;
   }
@@ -953,7 +957,7 @@
     if (!consultSession) {
       return `<form id="consultViewForm" class="form">
         <label>受付番号<input name="code" maxlength="10" autocomplete="off" placeholder="例：K7R2" style="text-transform:uppercase"></label>
-        <label>合言葉<input name="pass" type="password" maxlength="32" autocomplete="off"></label>
+        <label>合言葉 <span class="muted" style="font-weight:400">（半角英数字）</span><input name="pass" type="password" maxlength="32" ${PASS_ATTRS}></label>
         <div class="form-actions"><button type="submit" class="btn btn-primary">確認する</button></div>
       </form>`;
     }
@@ -1007,13 +1011,13 @@
     try {
       let r;
       if (f.id === "consultForm") {
-        const body = v("body"), pass = v("pass");
+        const body = v("body"), pass = passOf(v("pass"));
         if (!body) return fail("相談内容を入力してください。");
-        if (pass && pass.length < 4) return fail("合言葉は4文字以上にしてください。");
+        if (pass && !PASS_RE.test(pass)) return fail("合言葉は半角の英数字（a〜z・0〜9）で4〜32文字にしてください。ひらがな・記号は使えません。");
         r = (await consultApi("submit", { body, passphrase: pass })).result;
         consultDone = r; consultDraft.body = ""; consultDraft.pass = "";
       } else if (f.id === "consultViewForm") {
-        const code = v("code"), pass = v("pass");
+        const code = v("code"), pass = passOf(v("pass"));
         if (!code || !pass) return fail("受付番号と合言葉を入力してください。");
         r = (await consultApi("view", { code, passphrase: pass })).result;
         consultSession = { code: r.code, pass, data: r };
