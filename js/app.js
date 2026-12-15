@@ -1005,7 +1005,7 @@
         <textarea name="body" maxlength="2000" placeholder="困っていること、気になっていることを自由に書いてください。">${esc(consultDraft.body)}</textarea></label>
       <label><span>合言葉 <span class="muted" style="font-weight:400">（返信がほしい人だけ）</span></span>
         <span class="hint" style="margin:0;font-weight:400">運営からの返信を読むときに使います。<strong>半角の英数字4〜32文字</strong>で、自分で決めてください（大文字・小文字は区別しません）。返信が不要なら空欄のままで大丈夫です。</span>
-        <input name="pass" maxlength="32" ${PASS_ATTRS} placeholder="例：choco1234" value="${esc(consultDraft.pass)}"></label>
+        <input name="pass" maxlength="32" ${PASS_ATTRS} placeholder="例：Moogle1234" value="${esc(consultDraft.pass)}"></label>
       ${rememberCheckHtml(consultDraft.remember)}
       <div class="form-actions"><button type="submit" class="btn btn-primary">送信する</button></div>
     </form>`;
