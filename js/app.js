@@ -1154,8 +1154,11 @@
     } catch (err) { fail(err.message); }
   });
 
+  // ---------- 製作マクロページ（中身は macro.js） ----------
+  window.LiensMacro.init({ app, api, mode: MODE, esc, num, toast, load, save, showGate, errorText, jobIcon, crafterOrder: CFG.crafterOrder });
+
   // ---------- ルーティング ----------
-  const routes = { order: renderOrder, status: () => renderStatus(true), prices: renderPrices, wiki: renderWiki, consult: renderConsult };
+  const routes = { order: renderOrder, status: () => renderStatus(true), prices: renderPrices, macro: window.LiensMacro.render, wiki: renderWiki, consult: renderConsult };
   function route() {
     if (!DATA) return;
     const name = (location.hash.replace(/^#/, "") || "order").split("?")[0];
