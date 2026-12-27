@@ -88,6 +88,7 @@ window.LiensMacro = (function () {
   let hq = { mode: "none", value: "", picks: [] }; // picks は素材ごとのHQの個数
   let running = null;        // 計算中の情報
   let result = null;         // 最後の結果
+  let ps5Text = "";          // PS5用の「日記用に全部コピー」の中身
   const $ = (id) => document.getElementById(id);
   const isOpen = () => !!$("macroPage");
 
@@ -410,6 +411,40 @@ window.LiensMacro = (function () {
     return out;
   }
 
+  // ---------- PS5用（貼り付けると改行が消え、1行に全角90文字までしか入らないため、短く区切る） ----------
+  const PS5_MAX = 90;
+  /** マクロの文字 → 90文字以内にまとめたかたまりの配列。行の途中では区切らない */
+  function ps5Parts(macro) {
+    const parts = [];
+    macro.split("\n").forEach((line) => {
+      const last = parts.length - 1;
+      if (last >= 0 && (parts[last] + " " + line).length <= PS5_MAX) parts[last] += " " + line;
+      else parts.push(line);
+    });
+    return parts;
+  }
+  const ps5List = (macros) => macros.flatMap((m, i) => ps5Parts(m).map((text, k, all) => ({ title: `マクロ${i + 1}の${k + 1}/${all.length}`, text })));
+  function ps5Html(macros) {
+    return `<details class="macro-ps5"><summary class="btn">PS5で使う（貼り付け用の表示とやり方）</summary>
+      <p class="warn">お試し中の方法です。PS5で使えたか、どこで止まったかを教えてもらえると助かります。</p>
+      <p>PS5では、貼り付けると改行が消え、1行に入る文字数にも限りがあります。そのため、${PS5_MAX}文字以内に区切ってあります。</p>
+      <h3>やり方</h3>
+      <p class="hint">用意する物：スマホかパソコン、PS5につないだキーボード（USBかBluetooth）</p>
+      <ol>
+        <li>スマホかパソコンで、下の「日記用に全部コピー」を押します。</li>
+        <li>ロドストで自分の日記の作成画面を開き、本文に貼り付けて、<b>公開せずに下書き保存</b>します。</li>
+        <li>PS5のFF14で「システムメニュー」からロドストを開き、ログインします。見つからないときは、チャットに <code>/playguide</code> と入れると開けます。</li>
+        <li>さっきの下書きの編集画面を開きます。「/ac」で始まる1かたまりを Shift＋矢印キー で選び、Ctrl＋C でコピーします。【 】の見出しは選びません。</li>
+        <li>ロドストを閉じて、「ユーザーマクロ」の編集画面で、入力する行を選びます。</li>
+        <li>△ボタンでソフトウェアキーボードを出し、OPTIONSボタンを押して「貼り付け」を選びます（Ctrl＋V では貼れないことがあります）。</li>
+        <li>1行につながって入るので、2つ目からの「/」の前で改行します。「/ac」が1行に1つずつ並べば大丈夫です。</li>
+        <li>次のかたまりも、続きの行に同じように貼り付けます。${macros.length > 1 ? "マクロ2からは、別のマクロ欄に入れます。" : ""}</li>
+      </ol>
+      <p><button type="button" class="btn btn-primary" data-m-ps5>日記用に全部コピー</button></p>
+      <div class="macro-outs">${ps5List(macros).map((x) => `<div class="macro-out"><div class="macro-out-head"><h3>${x.title}</h3>
+        <button type="button" class="btn small" data-m-copy>コピー</button></div><pre>${C.esc(x.text)}</pre></div>`).join("")}</div></details>`;
+  }
+
   function renderResult() {
     const box = $("macroResult");
     if (!box) return;
@@ -444,7 +479,9 @@ window.LiensMacro = (function () {
       <p class="hint">使う条件：${C.esc(cond)}<br>数値・食事・薬が違うと、途中で失敗することがあります。${r.hqMax ? "HQ素材は、これより多く使う分には大丈夫です。少ないと品質が足りなくなります。" : ""}初めて使うときは製作練習で試してください。</p>
       <div class="macro-outs">${macros.map((m, i) => `<div class="macro-out"><div class="macro-out-head"><h3>${macros.length > 1 ? `マクロ${i + 1}` : "マクロ"}</h3>
         <button type="button" class="btn btn-primary small" data-m-copy="${i}">コピー</button></div><pre>${C.esc(m)}</pre></div>`).join("")}</div>
-      ${macros.length > 1 ? `<p class="hint">1つ終わるごとに音が鳴ります。順番に押してください。</p>` : ""}</section>`;
+      ${macros.length > 1 ? `<p class="hint">1つ終わるごとに音が鳴ります。順番に押してください。</p>` : ""}
+      ${ps5Html(macros)}</section>`;
+    ps5Text = ps5List(macros).map((x) => `【${x.title}】\n${x.text}`).join("\n\n");
     box.dataset.count = macros.length;
   }
 
@@ -467,8 +504,8 @@ window.LiensMacro = (function () {
       if (window.matchMedia("(max-width: 900px)").matches) $("macroSettings").scrollIntoView({ behavior: "smooth", block: "start" });
     } else if (d.mStop != null) { if (running) running.finish({ status: "cancelled" }); }
     else if (d.mRetry != null) render();
-    else if (d.mCopy != null) {
-      const text = t.closest(".macro-out").querySelector("pre").textContent;
+    else if (d.mCopy != null || d.mPs5 != null) {
+      const text = d.mPs5 != null ? ps5Text : t.closest(".macro-out").querySelector("pre").textContent;
       navigator.clipboard.writeText(text).then(() => C.toast("コピーしました"), () => C.toast("コピーできませんでした"));
     }
   }

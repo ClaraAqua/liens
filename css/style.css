@@ -554,6 +554,14 @@ details.plan { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--
 .macro-form .macro-hq label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 400; }
 .macro-form .macro-hq select { width: auto; flex: none; }
 .macro-form .macro-hq-sum { font-weight: 700; font-variant-numeric: tabular-nums; }
+.macro-ps5 { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 14px; }
+.macro-ps5 > summary { width: fit-content; max-width: 100%; list-style: none; cursor: pointer; }
+.macro-ps5 > summary::-webkit-details-marker { display: none; }
+.macro-ps5 h3 { font-size: 15px; margin: 16px 0 6px; }
+.macro-ps5 .macro-out h3 { margin: 0; }
+.macro-ps5 ol { margin: 0 0 16px; padding-left: 1.6em; line-height: 1.8; }
+.macro-ps5 li + li { margin-top: 6px; }
+.macro-ps5 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .macro-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .macro-form .macro-total { color: var(--text-2); }
 .macro-status:empty, .macro-total:empty { display: none; }
