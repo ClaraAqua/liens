@@ -498,11 +498,15 @@
     return [...groups.values()].sort((a, b) => rank(a) - rank(b) || a.key.localeCompare(b.key, "ja"));
   }
 
+  // 製作マクロのページを、その品を選んだ状態で開くリンク
+  const macroLink = (name) => MODE === "local" ? "" : `<a class="plan-macro" href="#macro?item=${encodeURIComponent(name)}" aria-label="${esc(name)}のマクロを確認する">マクロを確認する</a>`;
+  let statusScroll = 0; // マクロのページから戻ったときに、元の位置を表示する
+
   function crafterGroupsHtml(list, showLevel) {
     return groupByCrafter(list).map((g) => `<div class="plan-group">
       <h5>${g.jobs.length ? g.jobs.map((j) => jobIcon(j)).join("") + esc(g.key) : '<span class="muted">製作職 未設定</span>'}</h5>
       <ul>${g.items.map((c) => `<li>
-        <span class="plan-name">${showLevel ? `<span class="lv lv-${Math.min(c.level, 3)}">${c.level}段目</span>` : ""}${esc(c.name)}</span>
+        <span class="plan-name">${showLevel ? `<span class="lv lv-${Math.min(c.level, 3)}">${c.level}段目</span>` : ""}${esc(c.name)}${macroLink(c.name)}</span>
         <span class="plan-num">${num(c.need)}個${c.yield > 1 ? `<small>${num(c.crafts)}回（1回${c.yield}個）</small>` : ""}</span></li>`).join("")}</ul></div>`).join("");
   }
 
@@ -682,6 +686,7 @@
   }
 
   app.addEventListener("click", async (e) => {
+    if (e.target.closest(".plan-macro")) statusScroll = window.scrollY;
     const t = e.target.closest("button");
     if (!t) return;
     if (t.dataset.filter) { statusFilter = t.dataset.filter; renderStatus(); }
@@ -1158,12 +1163,19 @@
   window.LiensMacro.init({ app, api, mode: MODE, esc, num, toast, load, save, showGate, errorText, jobIcon, crafterOrder: CFG.crafterOrder });
 
   // ---------- ルーティング ----------
-  const routes = { order: renderOrder, status: () => renderStatus(true), prices: renderPrices, macro: window.LiensMacro.render, wiki: renderWiki, consult: renderConsult };
+  const routes = { order: renderOrder, status: openStatus, prices: renderPrices, macro: window.LiensMacro.render, wiki: renderWiki, consult: renderConsult };
+  async function openStatus() {
+    const y = statusScroll;
+    statusScroll = 0;
+    await renderStatus(true);
+    if (y && location.hash.startsWith("#status")) window.scrollTo(0, y);
+  }
   function route() {
     if (!DATA) return;
     const name = (location.hash.replace(/^#/, "") || "order").split("?")[0];
     if (name === "order-form") return;
     const fn = routes[name] || renderOrder;
+    if (name !== "macro" && name !== "status") statusScroll = 0;
     document.querySelectorAll(".nav a").forEach((a) => a.classList.toggle("is-active", a.dataset.route === (routes[name] ? name : "order")));
     fn();
     window.scrollTo(0, 0);

@@ -194,6 +194,21 @@ window.LiensMacro = (function () {
   const credit = `<p class="hint">計算には <a href="https://github.com/KonaeAkira/raphael-rs" target="_blank" rel="noopener">Raphael</a>（<a href="macro/LICENSE-raphael.txt" target="_blank" rel="noopener">Apache License 2.0</a>）を使っています。レシピの数値は公式サイトの製作手帳のものです。</p>`;
   const stars = (n) => (n ? `<span class="macro-stars" aria-label="星${n}">${"★".repeat(n)}</span>` : "");
 
+  /** 注文状況の「マクロを確認する」から来たとき（#macro?item=品名）、その品を選んだ状態にする */
+  function openLinked() {
+    const name = new URLSearchParams(location.hash.split("?")[1] || "").get("item");
+    if (!name) return "";
+    query = name; jobFilter = ""; levelFilter = "";
+    const next = recipes.find((r) => r.search === fold(name)) || null;
+    if (next !== picked) {
+      picked = next;
+      pickedJob = next ? next.jobs[0] : "";
+      hq = { mode: hq.mode === "all" ? "all" : "none", value: "", picks: [] };
+      result = null; // 別の品の結果を残さない
+    }
+    return name;
+  }
+
   async function render() {
     if (!recipes) {
       C.app.innerHTML = head + `<div class="panel empty" id="macroPage">レシピを読み込み中…</div>`;
@@ -218,7 +233,9 @@ window.LiensMacro = (function () {
     if (!recipes.length) { C.app.innerHTML = head + `<div class="panel empty" id="macroPage">${noSheet
       ? "スプレッドシートに「製作レシピ」シートが見つかりません。管理している人に知らせてください。"
       : "レシピを集めているところです。しばらくしてから、もう一度開いてください。"}</div>`; recipes = null; return; }
+    const linked = openLinked();
     C.app.innerHTML = head + `<div id="macroPage">
+      ${linked ? `<p><a class="btn small" href="#status">← 注文状況に戻る</a></p>${picked ? "" : `<p class="warn">「${C.esc(linked)}」のレシピは、まだ集まっていません。集まると、ここにマクロの設定が出ます。</p>`}` : ""}
       <div class="macro-grid">
         <section class="panel"><h2>作る物</h2>
           <input type="search" class="search macro-search" placeholder="品名で検索（例：ピーコック リング）" aria-label="品名で検索" value="${C.esc(query)}" data-m-query>
@@ -231,6 +248,8 @@ window.LiensMacro = (function () {
       </div>
       <div id="macroResult"></div>${credit}</div>`;
     renderList(); renderSettings(); renderResult();
+    // スマホでは入力欄が一覧の下にあるので、そこまで動かす（ページ切り替えで一番上に戻ったあとに行う）
+    if (linked && picked && window.matchMedia("(max-width: 900px)").matches) setTimeout(() => { if (isOpen()) $("macroSettings").scrollIntoView({ block: "start" }); }, 0);
   }
 
   function renderList() {
