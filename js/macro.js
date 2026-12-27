@@ -23,6 +23,30 @@ window.LiensMacro = (function () {
       : r.stars >= 2 ? [80, 70] : lv === 90 ? [90, 80] : [100, 100];
     return { progressDiv, qualityDiv: lv <= 50 ? 30 : QUALITY_DIV[lv - 51], progressMod, qualityMod };
   }
+  // 素材のアイテムレベル（初期品質の計算用）。ロドストには載っていないので、その素材を作るレシピから求める。
+  // Lv50・60・…・100 は [工数, アイテムレベル, 品質最大値（同じ工数で2種類あるときだけ）]。新しい★の素材が出たら足す
+  const ITEM_LEVEL_TOP = {
+    50: [[105, 55], [125, 70], [180, 50], [250, 70], [420, 90], [480, 110]],
+    60: [[290, 150], [297, 160], [330, 160], [580, 150], [660, 160], [740, 180], [880, 210], [900, 220], [1000, 250]],
+    70: [[540, 290], [720, 320], [1147, 350], [1200, 320], [1275, 380], [1350, 340]],
+    80: [[890, 430], [1640, 450], [2240, 480], [2340, 510]],
+    90: [[2925, 580], [3010, 590], [3696, 610, 8200], [3696, 620, 8600], [4488, 640]],
+    100: [[3783, 720], [4125, 710], [5130, 740, 12716], [5130, 750, 13110], [5622, 770]],
+  };
+  const ITEM_LEVEL = { // Lv51〜99（0 は上の表）。Lv49以下は製作レベルと同じ
+    50: [0, 120, 130, 130, 136, 139, 142, 145, 148, 148], 60: [0, 255, 265, 270, 273, 276, 279, 282, 285, 289],
+    70: [0, 390, 395, 400, 403, 406, 409, 414, 415, 418], 80: [0, 515, 525, 548, 533, 536, 539, 542, 545, 554],
+    90: [0, 650, 653, 656, 660, 665, 670, 675, 680, 689],
+  };
+  // 上の決まりから大きく外れる素材
+  const ITEM_LEVEL_EXCEPT = {
+    ガラス板: 13, ラバー: 3, ラノリン: 25, 重曹: 13, ジェリーオイル: 10, クラブオイル: 20, ソルトコッド: 9, クローヴオイル: 10, 毒消し: 10,
+    アマチュアアレンビック: 12, ルーフタイル: 16, スチールネイル: 30, スチールフィッティング: 30, ゼーメル家風グラタン: 55, ドドレレザー: 55, ウラエウスレザー: 55,
+    超硬ガーロンド鋼: 160, ルミナスファイバー: 220, カンファー材: 210, 樟脳: 210,
+    剛力の錬金溶剤G3: 210, 眼力の錬金溶剤G3: 210, 活力の錬金溶剤G3: 210, 心力の錬金溶剤G3: 210, 知力の錬金溶剤G3: 210,
+  };
+  // 採取などで手に入る素材のうち、HQがあるもの
+  const HQ_GATHERED = { カマサイト鉱石: 180, ブラッドペッパー: 160, クリプトメリア原木: 300, ピュアチタン鉱: 300, 赤モコ草: 130, 鉄刀木: 139, 強化キメラ生物の粗皮: 136, 天青石: 133, 藍鉄鉱: 125 };
   // 食事・薬の効果 [割合％, 上限]。HQ / NQ の順
   const FOODS = [
     { name: "アリペブレ", hq: { control: [5, 115], cp: [26, 100] }, nq: { control: [4, 92], cp: [21, 80] } },
@@ -55,12 +79,13 @@ window.LiensMacro = (function () {
 
   let C = null;              // app.js から渡される共通部品
   let recipes = null;        // 読み込んだレシピ
+  let byName = new Map();    // 品名 → レシピ（素材を調べる用）
   let pending = 0;           // 数値がまだ入っていないレシピの数
   let noSheet = false;       // スプレッドシートに「製作レシピ」シートがない
   let query = "", jobFilter = "", levelFilter = "";
   let picked = null;         // 選んだレシピ
   let pickedJob = "";
-  let hq = { mode: "none", value: "" };
+  let hq = { mode: "none", value: "", picks: [] }; // picks は素材ごとのHQの個数
   let running = null;        // 計算中の情報
   let result = null;         // 最後の結果
   const $ = (id) => document.getElementById(id);
@@ -113,10 +138,53 @@ window.LiensMacro = (function () {
     });
     return out;
   }
+  /** 「メープル原木×3 / …」→ [{ name, amount }] */
+  const parseItems = (text) => String(text || "").split(" / ").filter((s) => s.includes("×")).map((s) => {
+    const i = s.lastIndexOf("×");
+    return { name: s.slice(0, i).replace(/[\ue000-\uf8ff]/g, "").trim(), amount: Number(s.slice(i + 1)) || 0 };
+  });
+  /** その品のアイテムレベル。分からなければ 0 */
+  function itemLevel(r) {
+    if (ITEM_LEVEL_EXCEPT[r.name]) return ITEM_LEVEL_EXCEPT[r.name];
+    if (r.level < 50) return r.level;
+    const top = r.level % 10 ? null : ITEM_LEVEL_TOP[r.level];
+    if (!top) return (ITEM_LEVEL[Math.floor(r.level / 10) * 10] || [])[r.level % 10] || 0;
+    const hit = top.find((x) => Math.abs(x[0] - r.progress) <= 2 && (!x[2] || Math.abs(x[2] - r.quality) <= 2));
+    return hit ? hit[1] : 0;
+  }
+  /** HQにできる素材 [{ name, amount, lv }]。まだ情報がそろっていなければ null */
+  function hqItems(r) {
+    if (!r.items || !r.mids) return null;
+    const mids = r.mids === "-" ? [] : String(r.mids).split(",").map(Number);
+    const out = [];
+    for (const [i, x] of parseItems(r.items).entries()) {
+      let lv = HQ_GATHERED[x.name] || 0;
+      if (!lv && !mids.includes(i)) continue; // HQのない採取素材など
+      if (!lv) {
+        const made = byName.get(x.name);
+        if (!made) return null;
+        const able = made.filter((m) => !m.noHq).sort((a, b) => a.level - b.level)[0];
+        if (!able) continue;
+        lv = itemLevel(able);
+        if (!lv) return null;
+      }
+      out.push({ name: x.name, amount: x.amount, lv });
+    }
+    return out;
+  }
+  function pickedQuality(r) {
+    const list = hqItems(r) || [];
+    const sum = (f) => list.reduce((n, x, i) => n + x.lv * f(x, i), 0);
+    const all = sum((x) => x.amount);
+    return all ? Math.floor(Math.floor(r.quality * r.hqMax * sum((x, i) => Math.min(x.amount, hq.picks[i] || 0)) / all) / 100) : 0;
+  }
   const hqFull = (r) => Math.floor(r.quality * r.hqMax / 100);
   function initialQuality(r) {
     if (!r.hqMax || hq.mode === "none") return 0;
+    const list = hqItems(r);
+    if (list && !list.length) return 0; // HQにできる素材がない
     if (hq.mode === "all") return hqFull(r);
+    if (hq.mode === "pick") return pickedQuality(r);
     return Math.max(0, Math.min(r.quality, Math.floor(Number(hq.value) || 0)));
   }
 
@@ -141,6 +209,8 @@ window.LiensMacro = (function () {
       }
       // cols がないのは、スプレッドシート側が前の版のとき
       recipes = mergeRecipes(data.cols ? data.rows.map((v) => Object.fromEntries(data.cols.map((k, i) => [k, v[i]]))) : data.recipes);
+      byName = new Map();
+      recipes.forEach((r) => { if (byName.has(r.name)) byName.get(r.name).push(r); else byName.set(r.name, [r]); });
       noSheet = !!data.noSheet;
       pending = data.pending;
       if (!isOpen()) return;
@@ -181,11 +251,29 @@ window.LiensMacro = (function () {
   /** 「メープル原木×3 / …」を一覧にする */
   function itemsHtml(r) {
     if (!r.items) return `<p class="hint">素材は、いま集めている途中です。</p>`;
-    const rows = [r.items === "なし" ? "" : r.items, r.crystals].filter(Boolean).join(" / ").split(" / ").map((s) => {
-      const i = s.lastIndexOf("×");
-      return `<li><span>${C.esc(s.slice(0, i))}</span><b>×${C.esc(s.slice(i + 1))}</b></li>`;
-    }).join("");
+    const rows = [...parseItems(r.items), ...parseItems(r.crystals)].map((x) => `<li><span>${C.esc(x.name)}</span><b>×${x.amount}</b></li>`).join("");
     return `<h3 class="macro-items-title">必要な素材<small>1回分${r.makes ? `（${r.makes}個できる）` : ""}</small></h3><ul class="macro-items">${rows}</ul>`;
+  }
+
+  /** HQ素材の選び方。素材ごとの個数は、必要な情報がそろったレシピだけで選べる */
+  function hqHtml(r) {
+    const list = r.hqMax ? hqItems(r) : [];
+    if (!r.hqMax || (list && !list.length)) return `<p class="hint">このレシピは、HQ素材で最初の品質を上げることはできません。</p>`;
+    const opt = (mode, text) => `<option value="${mode}"${hq.mode === mode ? " selected" : ""}>${text}</option>`;
+    return `<label>HQ素材<select name="hqMode">${opt("none", "使わない")}${opt("all", `全部HQにする（初期品質 ${C.num(hqFull(r))}）`)}
+        ${list ? opt("pick", "素材ごとに個数を選ぶ") : ""}${opt("custom", "初期品質を直接入れる")}</select></label>
+      ${list ? `<div class="macro-hq" id="macroHqPick"${hq.mode === "pick" ? "" : " hidden"}>
+        ${list.map((x, i) => `<label><span>${C.esc(x.name)}</span><select name="hqPick" data-i="${i}">${Array.from({ length: x.amount + 1 }, (_, n) =>
+          `<option value="${n}"${n === (hq.picks[i] || 0) ? " selected" : ""}>HQ ${n} / ${x.amount}</option>`).join("")}</select></label>`).join("")}
+        <p class="macro-hq-sum" id="macroHqSum" role="status"></p>
+        <p class="hint">計算した目安です。製作手帳の「初期品質」と違うときは、「初期品質を直接入れる」でゲームの数字を入れてください。</p></div>`
+      : `<p class="hint">素材ごとに個数を選ぶには、素材の情報が足りません。集まると選べるようになります。</p>`}
+      <label id="macroHqValue"${hq.mode === "custom" ? "" : " hidden"}>初期品質<span class="hint">製作手帳でHQ素材を選んだときに表示される、最初の品質です。</span>
+        <input type="number" name="hqValue" min="0" max="${r.quality}" inputmode="numeric" value="${C.esc(hq.value)}"></label>`;
+  }
+  function updateHqSum() {
+    const el = $("macroHqSum");
+    if (el) el.textContent = `初期品質 ${C.num(pickedQuality(picked))}`;
   }
 
   function renderSettings() {
@@ -205,20 +293,14 @@ window.LiensMacro = (function () {
       <div class="macro-pair"><label>食事<select name="food">${options(FOODS, o.food)}</select></label>
         <label>薬<select name="potion">${options(POTIONS, o.potion)}</select></label></div>
       <p class="hint macro-total" id="macroTotal"></p>
-      ${r.hqMax ? `<label>HQ素材<select name="hqMode">
-          <option value="none"${hq.mode === "none" ? " selected" : ""}>使わない</option>
-          <option value="all"${hq.mode === "all" ? " selected" : ""}>全部HQにする（初期品質 ${C.num(hqFull(r))}）</option>
-          <option value="custom"${hq.mode === "custom" ? " selected" : ""}>一部だけ使う（初期品質を入れる）</option></select></label>
-        <label id="macroHqValue"${hq.mode === "custom" ? "" : " hidden"}>初期品質<span class="hint">製作手帳でHQ素材を選んだときに表示される、最初の品質です。</span>
-          <input type="number" name="hqValue" min="0" max="${r.quality}" inputmode="numeric" value="${C.esc(hq.value)}"></label>`
-        : `<p class="hint">このレシピは、HQ素材を使っても最初の品質は上がりません。</p>`}
+      ${hqHtml(r)}
       <label>目標<select name="goal">
         <option value="quality"${o.goal === "quality" ? " selected" : ""}>品質をできるだけ上げる</option>
         <option value="finish"${o.goal === "finish" ? " selected" : ""}>完成だけを目指す（短いマクロ）</option></select></label>
       <div class="form-actions"><button type="submit" class="btn btn-primary" id="macroRun">マクロを作る</button>
         <button type="button" class="btn" id="macroStop" data-m-stop hidden>やめる</button></div>
       <p id="macroStatus" role="status" class="macro-status"></p></form>`;
-    updateTotal(); showRunning();
+    updateTotal(); updateHqSum(); showRunning();
   }
 
   function readForm() {
@@ -265,6 +347,7 @@ window.LiensMacro = (function () {
     }
     if (hq.mode === "custom" && r.hqMax && hq.value === "") { status("初期品質を入れてください。", true); $("macroForm").elements.hqValue.focus(); return; }
     const initial = initialQuality(r);
+    const hqText = hq.mode === "pick" && initial ? hqItems(r).map((x, i) => (hq.picks[i] ? `${x.name} HQ×${hq.picks[i]}` : "")).filter(Boolean).join("、") : "";
     // 目標が「完成だけ」でも、完成に品質が必要なレシピは、その品質までは上げる
     const target = opts.goal === "finish" ? r.needQuality : r.quality;
     const input = Object.assign({
@@ -273,7 +356,7 @@ window.LiensMacro = (function () {
     }, total, coefficients(r));
 
     const worker = new Worker(withVer("js/macro-worker.js"));
-    const job = { recipe: r, crafter: pickedJob, stats, total, opts, initial, goal: opts.goal, started: performance.now(), best: null };
+    const job = { recipe: r, crafter: pickedJob, stats, total, opts, initial, hqText, goal: opts.goal, started: performance.now(), best: null };
     job.finish = (res) => {
       if (running !== job) return;
       clearInterval(job.timer);
@@ -312,7 +395,7 @@ window.LiensMacro = (function () {
     const box = $("macroResult");
     if (!box) return;
     if (!result) { box.innerHTML = ""; return; }
-    const { res, recipe: r, total, opts, initial } = result;
+    const { res, recipe: r, total, opts, initial, hqText } = result;
     const a = res.status === "ok" ? res : res.status === "cancelled" ? result.best : null;
     const title = `<h2>${C.esc(r.name)}</h2>`;
     if (!a) {
@@ -327,7 +410,7 @@ window.LiensMacro = (function () {
     const macros = toMacros(a.actions);
     const label = (v) => (v ? v.replace(":hq", " HQ").replace(":nq", " NQ") : "");
     const cond = [`作業精度 ${total.craftsmanship}`, `加工精度 ${total.control}`, `CP ${total.cp}`, label(opts.food), label(opts.potion),
-      initial ? `初期品質 ${C.num(initial)}` : "HQ素材なし"].filter(Boolean).join(" ／ ");
+      initial ? `初期品質 ${C.num(initial)}${hqText ? `（${hqText}）` : ""}` : "HQ素材なし"].filter(Boolean).join(" ／ ");
     const short = r.needQuality && quality < r.needQuality;
     const tip = short ? `<p class="warn">完成に必要な品質（${C.num(r.needQuality)}）に届いていません。このマクロでは完成しません。</p>`
       : pct < 100 && result.goal === "quality" ? `<p class="hint">${r.hqMax && initial < hqFull(r) ? "HQ素材を増やすか、食事・薬" : "食事・薬や装備"}を変えると、品質がもっと上がることがあります。</p>` : "";
@@ -339,7 +422,7 @@ window.LiensMacro = (function () {
         <div><dt>手数</dt><dd>${a.actions.length}手<small>約${wait}秒</small></dd></div>
         <div><dt>残り</dt><dd>CP ${a.cp}<small>耐久 ${a.durability}</small></dd></div></dl>
       ${tip}
-      <p class="hint">使う条件：${C.esc(cond)}<br>数値・食事・薬・HQ素材が違うと、途中で失敗することがあります。初めて使うときは製作練習で試してください。</p>
+      <p class="hint">使う条件：${C.esc(cond)}<br>数値・食事・薬が違うと、途中で失敗することがあります。${r.hqMax ? "HQ素材は、これより多く使う分には大丈夫です。少ないと品質が足りなくなります。" : ""}初めて使うときは製作練習で試してください。</p>
       <div class="macro-outs">${macros.map((m, i) => `<div class="macro-out"><div class="macro-out-head"><h3>${macros.length > 1 ? `マクロ${i + 1}` : "マクロ"}</h3>
         <button type="button" class="btn btn-primary small" data-m-copy="${i}">コピー</button></div><pre>${C.esc(m)}</pre></div>`).join("")}</div>
       ${macros.length > 1 ? `<p class="hint">1つ終わるごとに音が鳴ります。順番に押してください。</p>` : ""}</section>`;
@@ -357,7 +440,7 @@ window.LiensMacro = (function () {
       renderList();
     } else if (d.mPick != null) {
       const next = recipes[Number(d.mPick)];
-      if (next !== picked) { picked = next; hq = { mode: hq.mode === "all" ? "all" : "none", value: "" }; }
+      if (next !== picked) { picked = next; hq = { mode: hq.mode === "all" ? "all" : "none", value: "", picks: [] }; }
       pickedJob = jobFilter && picked.jobs.includes(jobFilter) ? jobFilter : picked.jobs[0];
       document.querySelectorAll("[data-m-pick]").forEach((x) => { const on = x === t; x.classList.toggle("is-active", on); x.setAttribute("aria-pressed", on); });
       renderSettings();
@@ -377,7 +460,13 @@ window.LiensMacro = (function () {
     if (t.matches("[data-m-level]")) { levelFilter = t.value; renderList(); return; }
     if (!t.form || t.form.id !== "macroForm") return;
     if (t.name === "job") { pickedJob = t.value; renderSettings(); return; }
-    if (t.name === "hqMode") { hq.mode = t.value; $("macroHqValue").hidden = hq.mode !== "custom"; return; }
+    if (t.name === "hqMode") { 
+      hq.mode = t.value;
+      $("macroHqValue").hidden = hq.mode !== "custom";
+      if ($("macroHqPick")) $("macroHqPick").hidden = hq.mode !== "pick";
+      return;
+    }
+    if (t.name === "hqPick") { hq.picks[Number(t.dataset.i)] = Number(t.value); updateHqSum(); return; }
     if (t.name === "hqValue") { hq.value = t.value; return; }
     const { stats, bad, opts } = readForm();
     if (!bad) saveStats(pickedJob, stats);

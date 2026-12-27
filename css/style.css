@@ -547,6 +547,11 @@ details.plan { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--
 .macro-form select option { background: var(--solid); color: var(--text); }
 .macro-form input[type="number"] { width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
 .macro-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.macro-hq { display: grid; gap: 8px; }
+.macro-hq[hidden] { display: none; }
+.macro-form .macro-hq label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 400; }
+.macro-form .macro-hq select { width: auto; flex: none; }
+.macro-form .macro-hq-sum { font-weight: 700; font-variant-numeric: tabular-nums; }
 .macro-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .macro-form .macro-total { color: var(--text-2); }
 .macro-status:empty, .macro-total:empty { display: none; }
