@@ -522,6 +522,14 @@ details.plan { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--
 .macro-search:focus-visible, .macro-item:focus-visible, .macro-form select:focus-visible { outline: 3px solid rgba(var(--accent-rgb), .6); outline-offset: 1px; }
 .macro-jobs { margin: 12px 0; }
 .macro-jobs .chip { padding: 5px 12px; }
+.macro-level { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-size: 14px; }
+.macro-level select { border: 1px solid var(--border-strong); border-radius: 12px; padding: 7px 12px; background: var(--field); }
+.macro-level select option { background: var(--solid); color: var(--text); }
+.macro-items-title { font-size: 15px; margin: 14px 0 6px; }
+.macro-items-title small { margin-left: 8px; font-weight: 400; color: var(--text-2); }
+.macro-items { list-style: none; margin: 0 0 18px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); column-gap: 20px; font-size: 14px; }
+.macro-items li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.macro-items b { font-variant-numeric: tabular-nums; }
 .macro-stars { color: var(--gold); letter-spacing: .02em; margin-right: 6px; font-size: .9em; }
 .macro-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 520px; overflow-y: auto; }
 .macro-item {
@@ -554,7 +562,7 @@ details.plan { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--
 .macro-out-head h3 { font-size: 15px; }
 .macro-out pre { margin: 0; overflow-x: auto; font: 13.5px/1.7 "BIZ UDGothic", ui-monospace, monospace; user-select: all; }
 @media (max-width: 900px) { .macro-grid { grid-template-columns: minmax(0, 1fr); gap: 0; } .macro-list { max-height: 340px; } }
-@media (max-width: 560px) { .macro-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .macro-form select, .macro-form input, .macro-search { font-size: 16px; } }
+@media (max-width: 560px) { .macro-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .macro-form select, .macro-form input, .macro-search, .macro-level select { font-size: 16px; } }
 
 /* ---------- gate ---------- */
 .gate { max-width: 460px; margin: 72px auto; padding: 36px; position: relative; }

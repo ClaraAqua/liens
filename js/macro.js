@@ -9,10 +9,20 @@ window.LiensMacro = (function () {
   const withVer = (path) => new URL(path + (VER ? "?" + VER : ""), document.baseURI).href;
 
   // ---------- 計算に使う表（新しいパッチで足すのはここ） ----------
-  // 製作レベル → 計算用の係数。高難易度以外のレシピは、同じレベルなら★の数に関係なく同じ
-  const COEFFICIENTS = {
-    100: { progressDiv: 170, qualityDiv: 150, progressMod: 90, qualityMod: 75 },
-  };
+  // 製作レベルと★の数 → 計算用の係数（高難易度レシピは別の値なので対象外）
+  const MAX_LEVEL = 100;
+  const QUALITY_DIV = [39, 43, 43, 44, 45, 46, 47, 48, 49, 50, // Lv51〜60
+    58, 61, 64, 65, 66, 66, 68, 68, 68, 70, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, // Lv61〜80
+    105, 106, 107, 108, 109, 110, 111, 112, 113, 115, 123, 126, 129, 132, 135, 138, 141, 144, 147, 150]; // Lv81〜100
+  function coefficients(r) {
+    const lv = r.level;
+    if (!(lv >= 1 && lv <= MAX_LEVEL)) return null;
+    const progressDiv = lv <= 50 ? 50 : lv <= 90 ? lv + Math.ceil((lv - 50) / 10) * 10 : 143 + (lv - 91) * 3;
+    // 自分のレベルがレシピのレベル以下のときだけ掛かる割合
+    const [progressMod, qualityMod] = lv === 100 ? [90, 75] : lv % 10 || lv < 50 ? [100, 100]
+      : r.stars >= 2 ? [80, 70] : lv === 90 ? [90, 80] : [100, 100];
+    return { progressDiv, qualityDiv: lv <= 50 ? 30 : QUALITY_DIV[lv - 51], progressMod, qualityMod };
+  }
   // 食事・薬の効果 [割合％, 上限]。HQ / NQ の順
   const FOODS = [
     { name: "アリペブレ", hq: { control: [5, 115], cp: [26, 100] }, nq: { control: [4, 92], cp: [21, 80] } },
@@ -39,13 +49,15 @@ window.LiensMacro = (function () {
     { key: "cp", label: "CP", max: 999 },
     { key: "level", label: "レベル", max: 100 },
   ];
+  const LEVEL_BANDS = [[100, 999], [90, 99], [80, 89], [70, 79], [60, 69], [50, 59], [1, 49]];
   const LIST_MAX = 40;
   const K_STATS = "liens.macro.stats.v1", K_FORM = "liens.macro.form.v1";
 
   let C = null;              // app.js から渡される共通部品
   let recipes = null;        // 読み込んだレシピ
   let pending = 0;           // 数値がまだ入っていないレシピの数
-  let query = "", jobFilter = "";
+  let noSheet = false;       // スプレッドシートに「製作レシピ」シートがない
+  let query = "", jobFilter = "", levelFilter = "";
   let picked = null;         // 選んだレシピ
   let pickedJob = "";
   let hq = { mode: "none", value: "" };
@@ -60,20 +72,21 @@ window.LiensMacro = (function () {
     .replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60)).replace(/[・･]/g, "");
   const volume = (book) => { const m = String(book).match(/第(\d+)巻/); return m ? Number(m[1]) : 0; };
 
-  /** 同じ品を複数の職で作れるとき（数値も同じなら）1件にまとめる */
+  /** 同じ品を複数の職で作れるとき（数値と素材も同じなら）1件にまとめる */
   function mergeRecipes(rows) {
     const map = new Map();
     rows.forEach((r) => {
-      const key = [r.name, r.level, r.stars, r.progress, r.durability, r.quality, r.hqMax, r.needCraft, r.needControl, r.expert, r.conds].join("|");
+      r.name = r.name.replace(/[\ue000-\uf8ff]/g, "").trim(); // ゲーム専用の記号（収集品マーク）は表示できないので消す
+      const key = [r.name, r.level, r.stars, r.progress, r.durability, r.quality, r.hqMax, r.needCraft, r.needControl, r.expert, r.conds, r.items, r.crystals].join("|");
       const same = map.get(key);
       if (same) { if (!same.jobs.includes(r.job)) same.jobs.push(r.job); return; }
       const m = String(r.conds).match(/完成に必要な品質：(\d+)以上/);
       map.set(key, Object.assign({}, r, {
         key, jobs: [r.job], volume: volume(r.book), search: fold(r.name),
-        needQuality: m ? Number(m[1]) : 0, noHq: String(r.conds).includes("HQ製作不可"),
+        needQuality: m ? Number(m[1]) : 0, noHq: /HQ製作不可|収集品製作専用/.test(r.conds),
       }));
     });
-    return [...map.values()].sort((a, b) => b.volume - a.volume); // 新しい秘伝書のものから
+    return [...map.values()].sort((a, b) => b.level - a.level || b.volume - a.volume); // レベルが高く、新しい秘伝書のものから
   }
 
   // ---------- 数値 ----------
@@ -126,17 +139,23 @@ window.LiensMacro = (function () {
           : `${C.esc(C.errorText(err))}<br><button type="button" class="btn small" data-m-retry>再読み込み</button>`;
         return;
       }
-      recipes = mergeRecipes(data.recipes);
+      // cols がないのは、スプレッドシート側が前の版のとき
+      recipes = mergeRecipes(data.cols ? data.rows.map((v) => Object.fromEntries(data.cols.map((k, i) => [k, v[i]]))) : data.recipes);
+      noSheet = !!data.noSheet;
       pending = data.pending;
       if (!isOpen()) return;
     }
-    if (!recipes.length) { C.app.innerHTML = head + `<div class="panel empty" id="macroPage">レシピを集めているところです。しばらくしてから、もう一度開いてください。</div>`; return; }
+    if (!recipes.length) { C.app.innerHTML = head + `<div class="panel empty" id="macroPage">${noSheet
+      ? "スプレッドシートに「製作レシピ」シートが見つかりません。管理している人に知らせてください。"
+      : "レシピを集めているところです。しばらくしてから、もう一度開いてください。"}</div>`; recipes = null; return; }
     C.app.innerHTML = head + `<div id="macroPage">
       <div class="macro-grid">
         <section class="panel"><h2>作る物</h2>
           <input type="search" class="search macro-search" placeholder="品名で検索（例：ピーコック リング）" aria-label="品名で検索" value="${C.esc(query)}" data-m-query>
           <div class="chips macro-jobs">${["", ...C.crafterOrder].map((j) =>
             `<button type="button" class="chip${j === jobFilter ? " is-active" : ""}" data-m-filter="${j}" aria-pressed="${j === jobFilter}">${j ? C.jobIcon(j, "chip-icon") + j : "すべて"}</button>`).join("")}</div>
+          <label class="macro-level">レベル<select data-m-level><option value="">すべて</option>${LEVEL_BANDS.map(([a, b], i) =>
+            `<option value="${i}"${levelFilter === String(i) ? " selected" : ""}>${b > MAX_LEVEL ? a + "以上" : a + "〜" + b}</option>`).join("")}</select></label>
           <div id="macroList"></div></section>
         <section class="panel" id="macroSettings"></section>
       </div>
@@ -146,11 +165,12 @@ window.LiensMacro = (function () {
 
   function renderList() {
     const words = fold(query).split(/\s+/).filter(Boolean);
-    const list = recipes.filter((r) => (!jobFilter || r.jobs.includes(jobFilter)) && words.every((w) => r.search.includes(w)));
+    const band = levelFilter === "" ? null : LEVEL_BANDS[levelFilter];
+    const list = recipes.filter((r) => (!band || (r.level >= band[0] && r.level <= band[1])) && (!jobFilter || r.jobs.includes(jobFilter)) && words.every((w) => r.search.includes(w)));
     $("macroList").innerHTML = (list.length ? `<ul class="macro-list">${list.slice(0, LIST_MAX).map((r) => `<li><button type="button" class="macro-item${r === picked ? " is-active" : ""}" data-m-pick="${recipes.indexOf(r)}" aria-pressed="${r === picked}">
         <span class="macro-item-name">${C.esc(r.name)}</span>
-        <span class="macro-item-meta">${stars(r.stars)}${C.esc(r.jobs.join("・"))}${r.expert ? ` <span class="badge badge-muted">対象外</span>` : ""}</span></button></li>`).join("")}</ul>`
-      : `<p class="muted">見つかりませんでした。言葉を短くするか、製作職を「すべて」にしてみてください。</p>`)
+        <span class="macro-item-meta">Lv${r.level} ${stars(r.stars)}${C.esc(r.jobs.join("・"))}${r.expert ? ` <span class="badge badge-muted">対象外</span>` : ""}</span></button></li>`).join("")}</ul>`
+      : `<p class="muted">見つかりませんでした。言葉を短くするか、製作職とレベルを「すべて」にしてみてください。まだ集めていないレシピの可能性もあります。</p>`)
       + (list.length > LIST_MAX ? `<p class="hint">ほか ${list.length - LIST_MAX} 件。品名を入れると絞り込めます。</p>` : "")
       + (pending ? `<p class="hint">まだ ${pending} 件のレシピを集めている途中です。</p>` : "");
   }
@@ -158,14 +178,24 @@ window.LiensMacro = (function () {
   const options = (list, value) => `<option value="">使わない</option>` + list.flatMap((x) => [["hq", "HQ"], ["nq", "NQ"]].map(([q, label]) =>
     `<option value="${x.name}:${q}"${value === x.name + ":" + q ? " selected" : ""}>${x.name} ${label}</option>`)).join("");
 
+  /** 「メープル原木×3 / …」を一覧にする */
+  function itemsHtml(r) {
+    if (!r.items) return `<p class="hint">素材は、いま集めている途中です。</p>`;
+    const rows = [r.items === "なし" ? "" : r.items, r.crystals].filter(Boolean).join(" / ").split(" / ").map((s) => {
+      const i = s.lastIndexOf("×");
+      return `<li><span>${C.esc(s.slice(0, i))}</span><b>×${C.esc(s.slice(i + 1))}</b></li>`;
+    }).join("");
+    return `<h3 class="macro-items-title">必要な素材<small>1回分${r.makes ? `（${r.makes}個できる）` : ""}</small></h3><ul class="macro-items">${rows}</ul>`;
+  }
+
   function renderSettings() {
     const box = $("macroSettings");
     if (!picked) { box.innerHTML = `<h2>あなたの数値</h2><p class="muted">先に「作る物」を選んでください。</p>`; return; }
     const r = picked;
     const info = `<h2>${C.esc(r.name)} ${stars(r.stars)}</h2>
-      <p class="hint">工数 ${C.num(r.progress)} ／ 耐久 ${r.durability} ／ 品質 ${C.num(r.quality)}${r.book ? " ／ " + C.esc(r.book) : ""}</p>`;
+      <p class="hint">Lv${r.level} ／ 工数 ${C.num(r.progress)} ／ 耐久 ${r.durability} ／ 品質 ${C.num(r.quality)}${r.book ? " ／ " + C.esc(r.book) : ""}</p>${itemsHtml(r)}`;
     if (r.expert) { box.innerHTML = info + `<p class="warn">高難易度レシピは、製作中の状態に合わせて手順を変える必要があるため、マクロには向きません。</p>`; return; }
-    if (!COEFFICIENTS[r.level]) { box.innerHTML = info + `<p class="warn">製作レベル${r.level}のレシピの計算には、まだ対応していません。</p>`; return; }
+    if (!coefficients(r)) { box.innerHTML = info + `<p class="warn">製作レベル${r.level}のレシピの計算には、まだ対応していません。</p>`; return; }
     const s = savedStats(pickedJob), o = formOpts();
     box.innerHTML = info + `<form id="macroForm" class="form macro-form" novalidate>
       ${r.jobs.length > 1 ? `<label>製作職<select name="job">${r.jobs.map((j) => `<option${j === pickedJob ? " selected" : ""}>${j}</option>`).join("")}</select></label>`
@@ -240,7 +270,7 @@ window.LiensMacro = (function () {
     const input = Object.assign({
       level: stats.level, manipulation: stats.manipulation ? 1 : 0, recipeLevel: r.level,
       maxProgress: r.progress, maxQuality: Math.max(0, target - initial), maxDurability: r.durability,
-    }, total, COEFFICIENTS[r.level]);
+    }, total, coefficients(r));
 
     const worker = new Worker(withVer("js/macro-worker.js"));
     const job = { recipe: r, crafter: pickedJob, stats, total, opts, initial, goal: opts.goal, started: performance.now(), best: null };
@@ -344,6 +374,7 @@ window.LiensMacro = (function () {
   function onInput(e) {
     const t = e.target;
     if (t.matches("[data-m-query]")) { query = t.value; renderList(); return; }
+    if (t.matches("[data-m-level]")) { levelFilter = t.value; renderList(); return; }
     if (!t.form || t.form.id !== "macroForm") return;
     if (t.name === "job") { pickedJob = t.value; renderSettings(); return; }
     if (t.name === "hqMode") { hq.mode = t.value; $("macroHqValue").hidden = hq.mode !== "custom"; return; }
