@@ -498,9 +498,10 @@ window.LiensMacro = (function () {
   const ps5List = (macros) => macros.flatMap((m, i) => ps5Parts(m).map((text, k, all) => ({ title: `マクロ${i + 1}の${k + 1}/${all.length}`, text })));
   function ps5Html(macros) {
     return `<details class="macro-ps5"><summary class="btn">PS5で使う（貼り付け用の表示とやり方）</summary>
-      <p class="warn">お試し中の方法です。PS5で使えたか、どこで止まったかを教えてもらえると助かります。</p>
+      <p class="warn">お試し中の方法です。PS5で使えたか、どこで止まったか（方法Aの6番、など）を教えてもらえると助かります。</p>
       <p>PS5では、貼り付けると改行が消え、1行に入る文字数にも限りがあります。そのため、${PS5_MAX}文字以内に区切ってあります。</p>
-      <h3>やり方</h3>
+      <p>キーボードがある人は<b>方法A</b>、ない人は<b>方法B</b>を試してください。</p>
+      <h3>方法A：キーボードを使う（ロドスト日記の下書き）</h3>
       <p class="hint">用意する物：スマホかパソコン、PS5につないだキーボード（USBかBluetooth）</p>
       <ol>
         <li>スマホかパソコンで、下の「日記用に全部コピー」を押します。</li>
@@ -513,6 +514,19 @@ window.LiensMacro = (function () {
         <li>次のかたまりも、続きの行に同じように貼り付けます。${macros.length > 1 ? "マクロ2からは、別のマクロ欄に入れます。" : ""}</li>
       </ol>
       <p><button type="button" class="btn btn-primary" data-m-ps5>日記用に全部コピー</button></p>
+      <h3>方法B：キーボードなし（スマホのPSリモートプレイ）</h3>
+      <p class="hint">用意する物：スマホと「PS Remote Play」アプリ。先に、PS5の「設定」→「システム」→「リモートプレイ」で有効にし、アプリにPS5と同じアカウントでサインインしておきます。</p>
+      <ol>
+        <li>PS5のFF14で「ユーザーマクロ」の編集画面を開き、入力する行を選んで、文字を入れられる状態にします。</li>
+        <li>スマホで、下の区切ったマクロの「コピー」を押します。最初は「${ps5List(macros)[0].title}」です。</li>
+        <li>スマホで「PS Remote Play」を開き、PS5につなぎます。</li>
+        <li><b>スマホの画面に出ている△</b>を押して、文字の入力欄を出します。PS5のコントローラーで△を押してしまったら、○で閉じてやり直します。</li>
+        <li>スマホの入力欄を長押しして貼り付け、確定します。</li>
+        <li>1行につながって入るので、2つ目からの「/」の前で改行します。「/ac」が1行に1つずつ並べば大丈夫です。</li>
+        <li>スマホでこのページに戻り、次のかたまりも同じように、続きの行へ入れます。${macros.length > 1 ? "マクロ2からは、別のマクロ欄に入れます。" : ""}</li>
+      </ol>
+      <p class="hint">スマホでアプリを切り替えると、リモートプレイの接続が切れることがあります。そのときは、つなぎ直してください。</p>
+      <h3>区切ったマクロ</h3>
       <div class="macro-outs">${ps5List(macros).map((x) => `<div class="macro-out"><div class="macro-out-head"><h3>${x.title}</h3>
         <button type="button" class="btn small" data-m-copy>コピー</button></div><pre>${C.esc(x.text)}</pre></div>`).join("")}</div></details>`;
   }
