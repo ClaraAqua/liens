@@ -378,7 +378,7 @@ window.LiensMacro = (function () {
     const r = picked;
     const info = `<h2>${C.esc(r.name)} ${stars(r.stars)}</h2>
       <p class="hint">Lv${r.level} ／ 工数 ${C.num(r.progress)} ／ 耐久 ${r.durability} ／ 品質 ${C.num(r.quality)}${r.book ? " ／ " + C.esc(r.book) : ""}</p>${itemsHtml(r)}`;
-    if (r.expert) { box.innerHTML = info + `<p class="warn">高難易度レシピは、製作中の状態に合わせて手順を変える必要があるため、マクロには向きません。</p>`; return; }
+    if (r.expert) { box.innerHTML = info + `<p class="warn">このレシピは高難易度のため、マクロは作れません。製作中の状態を見ながら、1手ずつ手動で作る必要があります。</p><p class="hint">${r.items ? "必要な素材は上で確認できます。" : ""}素材を使う前に、「製作練習」で試すのがおすすめです。</p>`; return; }
     if (!coefficients(r)) { box.innerHTML = info + `<p class="warn">製作レベル${r.level}のレシピの計算には、まだ対応していません。</p>`; return; }
     const s = savedStats(pickedJob), o = formOpts();
     box.innerHTML = info + `<form id="macroForm" class="form macro-form" novalidate>
