@@ -112,7 +112,9 @@ window.LiensMacro = (function () {
         needQuality: m ? Number(m[1]) : 0, noHq: /HQ製作不可|収集品製作専用/.test(r.conds),
       }));
     });
-    return [...map.values()].sort((a, b) => b.level - a.level || b.volume - a.volume); // レベルが高く、新しい秘伝書のものから
+    // 難しい順：レベル → ★ → 新しい秘伝書 → 必要な精度 → 品質 → 工数。マクロの対象外（高難易度）は、同じ★の中で最後にする
+    return [...map.values()].sort((a, b) => b.level - a.level || b.stars - a.stars || a.expert - b.expert || b.volume - a.volume
+      || (b.needCraft + b.needControl) - (a.needCraft + a.needControl) || b.quality - a.quality || b.progress - a.progress);
   }
 
   // ---------- 数値 ----------
