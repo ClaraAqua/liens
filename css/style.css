@@ -549,6 +549,18 @@ details.plan { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--
 .macro-form select option { background: var(--solid); color: var(--text); }
 .macro-form input[type="number"] { width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
 .macro-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.macro-table { margin-bottom: 18px; }
+.macro-row { display: grid; grid-template-columns: 130px repeat(4, minmax(0, 1fr)) auto minmax(150px, auto); align-items: end; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.macro-row > b { display: flex; align-items: center; gap: 6px; align-self: center; }
+.macro-row label > span { display: block; font-size: 12px; color: var(--text-2); }
+.macro-row input[type="number"] { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--field); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; }
+.macro-row input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.macro-row input[type="number"]::-webkit-inner-spin-button, .macro-row input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.macro-row label.check { display: flex; align-items: center; gap: 6px; padding-bottom: 10px; cursor: pointer; }
+.macro-row label.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.macro-row-note { align-self: center; color: var(--text-2); }
+.macro-row-note.is-ng { color: var(--gold); font-weight: 700; }
+.macro-provisional .btn { margin-top: 8px; }
 .macro-hq { display: grid; gap: 8px; }
 .macro-hq[hidden] { display: none; }
 .macro-form .macro-hq label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 400; }
@@ -577,6 +589,13 @@ details.plan { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--
 .macro-out-head h3 { font-size: 15px; }
 .macro-out pre { margin: 0; overflow-x: auto; font: 13.5px/1.7 "BIZ UDGothic", ui-monospace, monospace; user-select: all; }
 @media (max-width: 900px) { .macro-grid { grid-template-columns: minmax(0, 1fr); gap: 0; } .macro-list { max-height: 340px; } }
+@media (max-width: 900px) {
+  .macro-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .macro-row > b, .macro-row > .btn, .macro-row-note { grid-column: 1 / -1; }
+  .macro-row label.check { grid-column: 1 / -1; padding: 0; }
+  .macro-row-note:empty { display: none; }
+  .macro-row input[type="number"] { font-size: 16px; padding: 8px 6px; }
+}
 @media (max-width: 560px) { .macro-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .macro-form select, .macro-form input, .macro-search, .macro-level select { font-size: 16px; } }
 
 /* ---------- gate ---------- */

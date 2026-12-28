@@ -88,6 +88,7 @@ window.LiensMacro = (function () {
   let hq = { mode: "none", value: "", picks: [] }; // picks は素材ごとのHQの個数
   let running = null;        // 計算中の情報
   let result = null;         // 最後の結果
+  let tableOpen = false;     // 「職ごとの数値をまとめて入れる」を開いているか
   let ps5Text = "";          // PS5用の「日記用に全部コピー」の中身
   const $ = (id) => document.getElementById(id);
   const isOpen = () => !!$("macroPage");
@@ -124,9 +125,12 @@ window.LiensMacro = (function () {
   }
   function saveStats(job, s) {
     const all = C.load(K_STATS, {});
-    all[job] = s; all._last = s; // まだ入れていない職には、最後に入れた数値を仮に出す
+    all[job] = s; all._last = s; all._lastJob = job; // まだ入れていない職には、最後に入れた数値を仮に出す
     C.save(K_STATS, all);
   }
+  /** 1〜上限の整数でない最初の項目。全部正しければ null */
+  const badField = (s) => STATS.find((f) => !Number.isInteger(s[f.key]) || s[f.key] < 1 || s[f.key] > f.max) || null;
+  const toNumber = (v) => (v === "" ? NaN : Number(v));
   const formOpts = () => Object.assign({ food: "", potion: "", goal: "quality" }, C.load(K_FORM, {}));
   function findConsumable(list, value) {
     const [name, q] = String(value).split(":");
@@ -238,6 +242,7 @@ window.LiensMacro = (function () {
       : "レシピを集めているところです。しばらくしてから、もう一度開いてください。"}</div>`; recipes = null; return; }
     const linked = openLinked();
     C.app.innerHTML = head + `<div id="macroPage">
+      ${tableHtml()}
       ${linked ? `<p><a class="btn small" href="#status">← 注文状況に戻る</a></p>${picked ? "" : `<p class="warn">「${C.esc(linked)}」のレシピは、まだ集まっていません。集まると、ここにマクロの設定が出ます。</p>`}` : ""}
       <div class="macro-grid">
         <section class="panel"><h2>作る物</h2>
@@ -298,6 +303,75 @@ window.LiensMacro = (function () {
     if (el) el.textContent = `初期品質 ${C.num(pickedQuality(picked))}`;
   }
 
+  // ---------- 職ごとの数値をまとめて入れる欄 ----------
+  function tableHtml() {
+    const all = C.load(K_STATS, {});
+    const cells = (attr, s, who) => STATS.map((f) => `<label><span>${f.label}</span><input type="number" ${attr} data-key="${f.key}" min="1" max="${f.max}" inputmode="numeric" aria-label="${who}の${f.label}" value="${C.esc(s[f.key])}"></label>`).join("")
+      + `<label class="check"><input type="checkbox" ${attr} data-key="manipulation"${s.manipulation ? " checked" : ""} aria-label="${who}はマニピュレーションを習得している"><span>マニピュ</span></label>`;
+    const blank = { craftsmanship: "", control: "", cp: "", level: 100, manipulation: true };
+    return `<details class="panel macro-table" id="macroTable"${tableOpen ? " open" : ""}><summary>職ごとの数値をまとめて入れる</summary>
+      <p class="hint">食事・薬を使う前の数値です。入れるとすぐ、この端末のブラウザに保存されます。「マニピュ」は、マニピュレーションを習得していればチェックします。</p>
+      <div class="macro-row is-common"><b>全職同じ</b>${cells("data-m-common", blank, "全職")}<button type="button" class="btn small" data-m-fill>全職に同じ数値を入れる</button></div>
+      ${C.crafterOrder.map((j) => `<div class="macro-row" data-row="${j}"><b>${C.jobIcon(j)}${j}</b>${cells("data-m-cell", Object.assign({}, blank, all[j]), j)}<small class="macro-row-note"></small></div>`).join("")}
+      <p id="macroTableStatus" role="status" class="hint"></p></details>`;
+  }
+  function readRow(row) {
+    const s = {};
+    row.querySelectorAll("[data-key]").forEach((x) => { s[x.dataset.key] = x.type === "checkbox" ? x.checked : toNumber(x.value); });
+    return s;
+  }
+  function writeRow(row, s) {
+    row.querySelectorAll("[data-key]").forEach((x) => { if (x.type === "checkbox") x.checked = s.manipulation; else x.value = s[x.dataset.key]; });
+    row.querySelector(".macro-row-note").textContent = "";
+  }
+  /** 表の1行を保存する。3つとも空にしたら、その職の数値を消す */
+  function saveRow(row) {
+    const job = row.dataset.row, s = readRow(row), note = row.querySelector(".macro-row-note");
+    if (["craftsmanship", "control", "cp"].every((k) => Number.isNaN(s[k]))) {
+      const all = C.load(K_STATS, {});
+      delete all[job];
+      if (all._lastJob === job) { delete all._last; delete all._lastJob; }
+      C.save(K_STATS, all);
+      note.textContent = "";
+    } else {
+      const bad = badField(s);
+      note.textContent = bad ? `まだ保存していません（${bad.label}は1〜${bad.max}）` : "保存しました";
+      note.classList.toggle("is-ng", !!bad);
+      if (bad) return;
+      saveStats(job, s);
+    }
+    if (picked) renderSettings(); // 仮の数値を出している職にも反映する
+  }
+  function fillAll() {
+    const s = readRow(document.querySelector(".macro-row.is-common")), bad = badField(s), el = $("macroTableStatus");
+    if (bad) { el.textContent = `「全職同じ」の${bad.label}を、1〜${bad.max}の数字で入れてください。`; return; }
+    const all = C.load(K_STATS, {});
+    const same = (x) => ["manipulation", ...STATS.map((f) => f.key)].every((k) => x[k] === s[k]);
+    const other = C.crafterOrder.filter((j) => all[j] && !same(all[j]));
+    if (other.length && !confirm(`${other.join("・")}には、別の数値が入っています。同じ数値に書き換えてよいですか？`)) return;
+    document.querySelectorAll(".macro-row[data-row]").forEach((row) => { saveStats(row.dataset.row, Object.assign({}, s)); writeRow(row, s); });
+    el.textContent = "全職に入れました。違う職だけ、その職の欄で直してください。";
+    if (picked) renderSettings();
+  }
+
+  /** まだ数値を入れていない職に、別の職の数値を仮で出しているときのお知らせ */
+  function provisionalHtml() {
+    const all = C.load(K_STATS, {});
+    if (all[pickedJob] || !all._last) return "";
+    return `<div class="warn macro-provisional" id="macroProvisional"><p>${all._lastJob ? C.esc(all._lastJob) + "の" : "前に入れた別の職の"}数値を仮に入れています。${C.esc(pickedJob)}の数値と同じか確認してください。</p>
+      <button type="button" class="btn small" data-m-same>同じなので、この数値を使う</button></div>`;
+  }
+  /** 入力欄の数値を、選んでいる職の数値として保存する */
+  function saveFromForm() {
+    const { stats, bad } = readForm();
+    if (bad) return bad;
+    saveStats(pickedJob, stats);
+    if ($("macroProvisional")) $("macroProvisional").remove();
+    const row = document.querySelector(`.macro-row[data-row="${pickedJob}"]`);
+    if (row) writeRow(row, stats);
+    return null;
+  }
+
   function renderSettings() {
     const box = $("macroSettings");
     if (!picked) { box.innerHTML = `<h2>あなたの数値</h2><p class="muted">先に「作る物」を選んでください。</p>`; return; }
@@ -310,6 +384,7 @@ window.LiensMacro = (function () {
     box.innerHTML = info + `<form id="macroForm" class="form macro-form" novalidate>
       ${r.jobs.length > 1 ? `<label>製作職<select name="job">${r.jobs.map((j) => `<option${j === pickedJob ? " selected" : ""}>${j}</option>`).join("")}</select></label>`
         : `<p class="macro-job">${C.jobIcon(pickedJob)}<b>${C.esc(pickedJob)}</b>の数値 <span class="muted">（食事・薬を使う前）</span></p>`}
+      ${provisionalHtml()}
       <div class="macro-stats">${STATS.map((f) => `<label>${f.label}<input type="number" name="${f.key}" min="1" max="${f.max}" inputmode="numeric" value="${C.esc(s[f.key])}"></label>`).join("")}</div>
       <label class="check"><input type="checkbox" name="manipulation"${s.manipulation ? " checked" : ""}><span>マニピュレーションを習得している</span></label>
       <div class="macro-pair"><label>食事<select name="food">${options(FOODS, o.food)}</select></label>
@@ -328,13 +403,8 @@ window.LiensMacro = (function () {
   function readForm() {
     const f = $("macroForm");
     const stats = { manipulation: f.elements.manipulation.checked };
-    let bad = null;
-    STATS.forEach((x) => {
-      const v = f.elements[x.key].value === "" ? NaN : Number(f.elements[x.key].value);
-      stats[x.key] = v;
-      if (!bad && (!Number.isInteger(v) || v < 1 || v > x.max)) bad = x;
-    });
-    return { stats, bad, opts: { food: f.elements.food.value, potion: f.elements.potion.value, goal: f.elements.goal.value } };
+    STATS.forEach((x) => { stats[x.key] = toNumber(f.elements[x.key].value); });
+    return { stats, bad: badField(stats), opts: { food: f.elements.food.value, potion: f.elements.potion.value, goal: f.elements.goal.value } };
   }
 
   /** 食事・薬を使ったあとの数値を表示する */
@@ -506,6 +576,12 @@ window.LiensMacro = (function () {
       if (window.matchMedia("(max-width: 900px)").matches) $("macroSettings").scrollIntoView({ behavior: "smooth", block: "start" });
     } else if (d.mStop != null) { if (running) running.finish({ status: "cancelled" }); }
     else if (d.mRetry != null) render();
+    else if (d.mFill != null) fillAll();
+    else if (d.mSame != null) {
+      const bad = saveFromForm();
+      if (bad) status(`${bad.label}を1〜${bad.max}の数字で入れてください。`, true);
+      else C.toast(`${pickedJob}の数値として保存しました`);
+    }
     else if (d.mCopy != null || d.mPs5 != null) {
       const text = d.mPs5 != null ? ps5Text : t.closest(".macro-out").querySelector("pre").textContent;
       navigator.clipboard.writeText(text).then(() => C.toast("コピーしました"), () => C.toast("コピーできませんでした"));
@@ -516,6 +592,7 @@ window.LiensMacro = (function () {
     const t = e.target;
     if (t.matches("[data-m-query]")) { query = t.value; renderList(); return; }
     if (t.matches("[data-m-level]")) { levelFilter = t.value; renderList(); return; }
+    if (t.matches("[data-m-cell]")) { saveRow(t.closest(".macro-row")); return; }
     if (!t.form || t.form.id !== "macroForm") return;
     if (t.name === "job") { pickedJob = t.value; renderSettings(); return; }
     if (t.name === "hqMode") { 
@@ -526,9 +603,9 @@ window.LiensMacro = (function () {
     }
     if (t.name === "hqPick") { hq.picks[Number(t.dataset.i)] = Number(t.value); updateHqSum(); return; }
     if (t.name === "hqValue") { hq.value = t.value; return; }
-    const { stats, bad, opts } = readForm();
-    if (!bad) saveStats(pickedJob, stats);
-    C.save(K_FORM, opts);
+    // 食事や目標を変えただけのときは、仮の数値をその職のものとして保存しない
+    if (t.name === "manipulation" || STATS.some((f) => f.key === t.name)) saveFromForm();
+    C.save(K_FORM, readForm().opts);
     updateTotal();
   }
 
@@ -536,6 +613,7 @@ window.LiensMacro = (function () {
     C = ctx;
     C.app.addEventListener("click", onClick);
     C.app.addEventListener("input", onInput);
+    C.app.addEventListener("toggle", (e) => { if (e.target.id === "macroTable") tableOpen = e.target.open; }, true);
     C.app.addEventListener("submit", (e) => {
       if (e.target.id !== "macroForm") return;
       e.preventDefault();
